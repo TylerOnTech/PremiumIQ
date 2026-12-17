@@ -198,8 +198,9 @@ Screenshots are from the defects dataset.
 * **BigQuery has not been executed.** The project parses for the BigQuery target and the
   loader and profile are written for it, but no build has run against BigQuery. DuckDB is
   the verified path.
-* **CI has not run yet.** The workflows are included, but no GitHub Actions run had
-  completed when this README was written; check the Actions tab for actual results.
+* **CI covers DuckDB only.** The `ci` workflow builds and tests the small profile on
+  DuckDB on every push; see the Actions tab for current results. The BigQuery workflow is
+  manual and has not been run.
 * Earned and unearned control variances caused by quarantined transactions are
   *attributed* to the quarantine, not quantified.
 * At most one cancellation and one reinstatement per term; no write-offs, reinsurance,

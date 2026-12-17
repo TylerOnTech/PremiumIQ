@@ -132,5 +132,6 @@ settings:
 | `GCP_SERVICE_ACCOUNT` | variable | service account email to impersonate |
 | `BQ_LOCATION` | variable | e.g. `US` |
 
-Without them the job stops at its first step with an explanatory message. Neither workflow
-has been run as part of building this repository; check the Actions tab for actual results.
+Without them the job stops at its first step with an explanatory message. The `ci`
+workflow runs on every push (see the Actions tab for current results); the BigQuery
+workflow has not been run.
