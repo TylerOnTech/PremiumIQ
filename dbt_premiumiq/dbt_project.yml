@@ -1,0 +1,85 @@
+name: premiumiq
+version: "0.1.0"
+config-version: 2
+profile: premiumiq
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+analysis-paths: ["analyses"]
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  # Extract cut-off: nothing processed after this date exists in the source data.
+  data_as_of_date: "2025-12-31"
+  # Accounting month M closes at the end of day N of month M+1.
+  period_close_day: 5
+  # Monetary tolerance for reconciliations (one cent).
+  reconciliation_tolerance: 0.01
+  # Written premium above this absolute amount is treated as an invalid value.
+  max_plausible_premium: 100000
+  # Earliest plausible policy date; earlier dates are invalid.
+  min_valid_date: "2000-01-01"
+  # Date spine bounds for dimensions and recognition schedules.
+  spine_start: "2020-01-01"
+  spine_end: "2028-12-31"
+  # Incremental models reprocess every policy term touched by rows ingested within
+  # this many days of the latest load already in the target.
+  incremental_lookback_days: 3
+
+models:
+  premiumiq:
+    +persist_docs:
+      relation: true
+      columns: true
+    staging:
+      +schema: staging
+      +materialized: view
+      +meta: {domain: source_conformance, owner: analytics_engineering}
+    intermediate:
+      +schema: intermediate
+      +materialized: table
+      +meta: {domain: financial_transformations, owner: analytics_engineering}
+    marts:
+      +schema: marts
+      +materialized: table
+      dimensions:
+        +meta: {domain: reference, owner: analytics_engineering}
+      facts:
+        +meta: {domain: financial_facts, owner: analytics_engineering}
+      premium:
+        +meta: {domain: premium_accounting, owner: accounting}
+      billing:
+        +meta: {domain: billing_and_cash, owner: finance_operations}
+      commissions:
+        +meta: {domain: distribution_finance, owner: distribution_finance}
+      accounting:
+        +meta: {domain: month_end_close, owner: accounting}
+
+seeds:
+  premiumiq:
+    +schema: reference
+    commission_rate_schedule:
+      +column_types:
+        product_code: varchar
+        business_type: varchar
+        effective_from: date
+        effective_to: date
+        commission_rate: decimal(9,4)
+    insurance_products:
+      +column_types:
+        allowed_term_months: varchar
+    dq_rule_catalog:
+      +column_types:
+        rule_id: varchar
+        blocks_trusted_reporting: boolean
+
+snapshots:
+  premiumiq:
+    +schema: snapshots
+
+data_tests:
+  premiumiq:
+    +severity: error

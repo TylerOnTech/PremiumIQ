@@ -1,0 +1,370 @@
+version: 2
+
+# Staging conventions: one view per raw table; codes trimmed and upper-cased;
+# money cast to DECIMAL/NUMERIC(18,2); every delivered row retained, with
+# delivery_sequence = 1 marking the first delivery of a business key (later
+# deliveries are duplicates handled downstream). Invalid values are kept and
+# surfaced by rules in int_financial_data_quality_violations; accepted_values
+# tests here are warnings because the synthetic feed intentionally contains them.
+
+models:
+  - name: stg_agencies
+    description: "Grain: one row per delivered agency record. Agency management system."
+    columns:
+      - name: agency_id
+        description: Agency identifier.
+        data_tests: [not_null]
+      - name: agency_name
+        description: Synthetic agency name.
+      - name: state_code
+        description: Two-letter state of the agency.
+      - name: appointment_date
+        description: Date the agency was appointed.
+      - name: agency_status
+        description: ACTIVE or TERMINATED.
+      - name: source_system
+        description: Code of the originating system.
+      - name: source_record_id
+        description: Row-level locator from the source extract; unique per delivered row.
+        data_tests: [not_null, unique]
+      - name: batch_id
+        description: Extract batch identifier.
+      - name: ingested_at
+        description: Load timestamp added by the ingestion pipeline.
+      - name: delivery_sequence
+        description: 1 for the first delivery of the business key; 2+ for re-deliveries (duplicates).
+
+  - name: stg_customers
+    description: "Grain: one row per delivered customer record. All attributes are synthetic (Faker)."
+    columns:
+      - name: customer_id
+        description: Customer identifier.
+        data_tests: [not_null]
+      - name: customer_created_date
+        description: Date the customer record was created.
+      - name: first_name
+        description: Synthetic first name.
+      - name: last_name
+        description: Synthetic last name.
+      - name: birth_date
+        description: Synthetic birth date.
+      - name: postal_code
+        description: Synthetic postal code.
+      - name: state_code
+        description: Two-letter state.
+      - name: customer_status
+        description: ACTIVE when any policy is in force or pending at the extract date.
+      - name: source_system
+        description: Code of the originating system.
+      - name: source_record_id
+        description: Row-level locator from the source extract; unique per delivered row.
+        data_tests: [not_null, unique]
+      - name: batch_id
+        description: Extract batch identifier.
+      - name: ingested_at
+        description: Load timestamp added by the ingestion pipeline.
+      - name: delivery_sequence
+        description: 1 for the first delivery of the business key; 2+ for re-deliveries (duplicates).
+
+  - name: stg_policies
+    description: "Grain: one row per delivered policy header. One billing account per policy."
+    columns:
+      - name: policy_id
+        description: Policy identifier.
+        data_tests: [not_null]
+      - name: customer_id
+        description: Policyholder.
+      - name: agency_id
+        description: Writing agency.
+      - name: billing_account_id
+        description: Billing account that invoices the policy.
+      - name: product_code
+        description: PERSONAL_AUTO or HOMEOWNERS.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [PERSONAL_AUTO, HOMEOWNERS]
+      - name: state_code
+        description: Rating state.
+      - name: original_issue_date
+        description: Effective date of the first term.
+      - name: policy_status
+        description: Status of the latest term at the extract date.
+      - name: source_system
+        description: Code of the originating system.
+      - name: source_record_id
+        description: Row-level locator from the source extract; unique per delivered row.
+        data_tests: [not_null, unique]
+      - name: batch_id
+        description: Extract batch identifier.
+      - name: ingested_at
+        description: Load timestamp added by the ingestion pipeline.
+      - name: delivery_sequence
+        description: 1 for the first delivery of the business key; 2+ for re-deliveries (duplicates).
+
+  - name: stg_policy_terms
+    description: "Grain: one row per delivered policy term. A renewal creates a new term; history is never overwritten."
+    columns:
+      - name: policy_term_id
+        description: Policy term identifier.
+        data_tests: [not_null]
+      - name: policy_id
+        description: Parent policy.
+      - name: term_number
+        description: 1 for new business, 2+ for renewals.
+      - name: effective_date
+        description: Coverage start (inclusive).
+      - name: expiration_date
+        description: Coverage end (exclusive).
+      - name: original_term_premium
+        description: Term premium at issue or renewal, before endorsements.
+      - name: billing_plan
+        description: PAID_IN_FULL or MONTHLY_INSTALLMENT.
+      - name: is_renewal
+        description: True when the term is a renewal.
+      - name: term_status
+        description: IN_FORCE, EXPIRED, CANCELLED or PENDING_EFFECTIVE at the extract date.
+      - name: source_system
+        description: Code of the originating system.
+      - name: source_record_id
+        description: Row-level locator from the source extract; unique per delivered row.
+        data_tests: [not_null, unique]
+      - name: batch_id
+        description: Extract batch identifier.
+      - name: ingested_at
+        description: Load timestamp added by the ingestion pipeline.
+      - name: delivery_sequence
+        description: 1 for the first delivery of the business key; 2+ for re-deliveries (duplicates).
+
+  - name: stg_policy_coverages
+    description: "Grain: one row per delivered coverage as rated at term inception."
+    columns:
+      - name: coverage_id
+        description: Coverage identifier.
+        data_tests: [not_null]
+      - name: policy_term_id
+        description: Parent term.
+      - name: coverage_type
+        description: Coverage code.
+      - name: coverage_limit
+        description: Limit of insurance (0 where not applicable).
+      - name: deductible
+        description: Deductible (0 where not applicable).
+      - name: coverage_premium
+        description: Share of the original term premium; sums to the term premium.
+      - name: effective_date
+        description: Coverage start (inclusive).
+      - name: expiration_date
+        description: Coverage end (exclusive).
+      - name: source_system
+        description: Code of the originating system.
+      - name: source_record_id
+        description: Row-level locator from the source extract; unique per delivered row.
+        data_tests: [not_null, unique]
+      - name: batch_id
+        description: Extract batch identifier.
+      - name: ingested_at
+        description: Load timestamp added by the ingestion pipeline.
+      - name: delivery_sequence
+        description: 1 for the first delivery of the business key; 2+ for re-deliveries (duplicates).
+
+  - name: stg_policy_transactions
+    description: >
+      Grain: one row per delivered policy transaction row. Signed written premium:
+      new business, renewal, reinstatement >= 0; cancellation <= 0; endorsements
+      either sign; reversals carry the negative of the transaction they offset.
+    columns:
+      - name: transaction_id
+        description: Policy transaction identifier.
+        data_tests: [not_null]
+      - name: policy_id
+        description: Policy reference.
+      - name: policy_term_id
+        description: Policy term reference.
+      - name: transaction_type
+        description: NEW_BUSINESS, RENEWAL, ENDORSEMENT, CANCELLATION, REINSTATEMENT or REVERSAL.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [NEW_BUSINESS, RENEWAL, ENDORSEMENT, CANCELLATION, REINSTATEMENT, REVERSAL]
+              config: {severity: warn}
+      - name: transaction_effective_date
+        description: When the coverage change takes effect.
+      - name: processed_at
+        description: When the policy system recorded the transaction.
+      - name: processed_date
+        description: Date part of processed_at.
+      - name: accounting_posting_date
+        description: Posting date supplied by the source; may be back-dated for late transactions.
+      - name: written_premium_amount
+        description: Signed written premium, NUMERIC(18,2).
+      - name: transaction_status
+        description: POSTED.
+      - name: previous_transaction_id
+        description: For a replacement endorsement, the transaction it replaces.
+      - name: reversal_of_transaction_id
+        description: For a REVERSAL, the transaction it offsets.
+      - name: source_system
+        description: Code of the originating system.
+      - name: source_record_id
+        description: Row-level locator from the source extract; unique per delivered row.
+        data_tests: [not_null, unique]
+      - name: batch_id
+        description: Extract batch identifier.
+      - name: ingested_at
+        description: Load timestamp added by the ingestion pipeline.
+      - name: delivery_sequence
+        description: 1 for the first delivery of the business key; 2+ for re-deliveries (duplicates).
+
+  - name: stg_billing_transactions
+    description: "Grain: one row per delivered billing transaction. Charges positive, credits negative."
+    columns:
+      - name: billing_transaction_id
+        description: Billing transaction identifier.
+        data_tests: [not_null]
+      - name: policy_term_id
+        description: Term billed.
+      - name: billing_account_id
+        description: Billing account.
+      - name: billing_transaction_type
+        description: PAID_IN_FULL_INVOICE, INSTALLMENT_INVOICE, ENDORSEMENT_ADJUSTMENT, REVERSAL_ADJUSTMENT, CANCELLATION_ADJUSTMENT or REINSTATEMENT_INVOICE.
+      - name: billing_date
+        description: Date billed.
+      - name: due_date
+        description: Payment due date.
+      - name: billing_amount
+        description: Signed billed amount.
+      - name: billing_status
+        description: ISSUED.
+      - name: related_policy_transaction_id
+        description: Policy transaction that generated the billing.
+      - name: source_system
+        description: Code of the originating system.
+      - name: source_record_id
+        description: Row-level locator from the source extract; unique per delivered row.
+        data_tests: [not_null, unique]
+      - name: batch_id
+        description: Extract batch identifier.
+      - name: ingested_at
+        description: Load timestamp added by the ingestion pipeline.
+      - name: delivery_sequence
+        description: 1 for the first delivery of the business key; 2+ for re-deliveries (duplicates).
+
+  - name: stg_payments
+    description: >
+      Grain: one row per delivered payment processor record. Receipts positive;
+      payment reversals (returned items) and refunds negative.
+    columns:
+      - name: payment_id
+        description: Payment identifier.
+        data_tests: [not_null]
+      - name: billing_account_id
+        description: Account the remittance was applied to.
+      - name: policy_term_id
+        description: Term the payment relates to, when known.
+      - name: payment_transaction_type
+        description: PAYMENT, REVERSAL or REFUND.
+      - name: payment_date
+        description: Date the customer paid or the refund was issued.
+      - name: accounting_posting_date
+        description: Date the cash posted (settlement).
+      - name: payment_amount
+        description: Signed cash amount.
+      - name: payment_method
+        description: ACH, CARD or CHECK.
+      - name: payment_status
+        description: SETTLED, PENDING or FAILED. Only SETTLED is cash.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [SETTLED, PENDING, FAILED]
+              config: {severity: warn}
+      - name: processor_reference
+        description: Processor transaction reference.
+      - name: reversal_of_payment_id
+        description: For a REVERSAL, the payment returned.
+      - name: source_system
+        description: Code of the originating system.
+      - name: source_record_id
+        description: Row-level locator from the source extract; unique per delivered row.
+        data_tests: [not_null, unique]
+      - name: batch_id
+        description: Extract batch identifier.
+      - name: ingested_at
+        description: Load timestamp added by the ingestion pipeline.
+      - name: delivery_sequence
+        description: 1 for the first delivery of the business key; 2+ for re-deliveries (duplicates).
+
+  - name: stg_commission_transactions
+    description: "Grain: one row per delivered commission record. Chargebacks are negative."
+    columns:
+      - name: commission_transaction_id
+        description: Commission record identifier.
+        data_tests: [not_null]
+      - name: agency_id
+        description: Agency paid.
+      - name: policy_term_id
+        description: Term.
+      - name: policy_transaction_id
+        description: Policy transaction the commission is based on.
+      - name: commission_rate
+        description: Rate applied, NUMERIC(9,4).
+      - name: commission_basis_amount
+        description: Signed written premium used as the basis.
+      - name: commission_amount
+        description: Signed commission.
+      - name: commission_transaction_type
+        description: Commission type mirroring the policy transaction type.
+      - name: posting_date
+        description: Date booked in the commission system.
+      - name: commission_payment_status
+        description: PAID or UNPAID (UNPAID is commission payable).
+      - name: source_system
+        description: Code of the originating system.
+      - name: source_record_id
+        description: Row-level locator from the source extract; unique per delivered row.
+        data_tests: [not_null, unique]
+      - name: batch_id
+        description: Extract batch identifier.
+      - name: ingested_at
+        description: Load timestamp added by the ingestion pipeline.
+      - name: delivery_sequence
+        description: 1 for the first delivery of the business key; 2+ for re-deliveries (duplicates).
+
+  - name: stg_accounting_control_totals
+    description: >
+      Grain: one row per independent control total (accounting period x product x
+      reporting entity x control category). Produced outside the warehouse.
+    columns:
+      - name: control_id
+        description: Control identifier.
+        data_tests: [not_null]
+      - name: accounting_period
+        description: First day of the accounting month.
+      - name: product_code
+        description: Product or ALL.
+      - name: reporting_entity
+        description: State or ALL.
+      - name: control_category
+        description: WRITTEN_PREMIUM, EARNED_PREMIUM, UNEARNED_PREMIUM_RESERVE, BILLED_PREMIUM, NET_CASH_RECEIPTS or COMMISSION_EXPENSE.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [WRITTEN_PREMIUM, EARNED_PREMIUM, UNEARNED_PREMIUM_RESERVE, BILLED_PREMIUM, NET_CASH_RECEIPTS, COMMISSION_EXPENSE]
+      - name: control_amount
+        description: Control amount, NUMERIC(18,2).
+      - name: control_source
+        description: System that produced the control.
+      - name: posting_status
+        description: FINAL for closed periods, PRELIMINARY otherwise.
+      - name: source_system
+        description: Code of the originating system.
+      - name: source_record_id
+        description: Row-level locator from the source extract; unique per delivered row.
+        data_tests: [not_null, unique]
+      - name: batch_id
+        description: Extract batch identifier.
+      - name: ingested_at
+        description: Load timestamp added by the ingestion pipeline.
+      - name: delivery_sequence
+        description: 1 for the first delivery of the business key; 2+ for re-deliveries (duplicates).

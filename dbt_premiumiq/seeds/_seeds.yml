@@ -1,0 +1,27 @@
+version: 2
+
+seeds:
+  - name: commission_rate_schedule
+    description: >
+      Synthetic commission rates by product and business type with effective
+      ranges [effective_from, effective_to). Illustrative modeling assumptions, not
+      contractual rates of any carrier. The rate is chosen by term effective date.
+    columns:
+      - name: product_code
+        description: Product.
+      - name: business_type
+        description: NEW_BUSINESS or RENEWAL.
+      - name: effective_from
+        description: Inclusive start.
+      - name: effective_to
+        description: Exclusive end.
+      - name: commission_rate
+        description: Rate, NUMERIC(9,4).
+  - name: insurance_products
+    description: Product reference data.
+  - name: dq_rule_catalog
+    description: Data quality and reconciliation rule catalog (severity, class, blocking behaviour, recommended action).
+    columns:
+      - name: rule_id
+        description: Rule identifier.
+        data_tests: [unique, not_null]

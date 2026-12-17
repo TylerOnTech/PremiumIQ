@@ -1,0 +1,13 @@
+[theme]
+base = "light"
+primaryColor = "#0f766e"          # teal accent (controls)
+backgroundColor = "#f7f8fa"
+secondaryBackgroundColor = "#eef1f5"
+textColor = "#1b2a41"             # navy ink
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false
+
+[server]
+headless = true

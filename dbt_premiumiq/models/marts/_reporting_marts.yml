@@ -1,0 +1,412 @@
+version: 2
+
+models:
+  - name: mart_premium_monthly
+    description: >
+      Grain: one row per reporting perspective x month x product x state. Written
+      premium components, earned premium and closing unearned premium reserve.
+      "Net" means net of negative adjustments; reinsurance is not modeled.
+    columns:
+      - name: premium_monthly_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: reporting_perspective
+        description: ACCOUNTING_AS_OF or EFFECTIVE_DATE.
+        data_tests:
+          - accepted_values:
+              arguments: {values: [ACCOUNTING_AS_OF, EFFECTIVE_DATE]}
+      - name: reporting_month
+        description: Month.
+      - name: product_code
+        description: Product.
+      - name: state_code
+        description: State.
+      - name: gross_positive_written_premium
+        description: Sum of positive trusted written premium.
+      - name: negative_written_adjustments
+        description: Sum of negative trusted written premium (decreases, cancellations, reversals).
+      - name: net_written_premium
+        description: Gross positive + negative adjustments.
+      - name: new_business_written_premium
+        description: NEW_BUSINESS written premium.
+      - name: renewal_written_premium
+        description: RENEWAL written premium.
+      - name: endorsement_premium_adjustments
+        description: ENDORSEMENT and REVERSAL written premium.
+      - name: cancellation_return_premium
+        description: CANCELLATION written premium (negative). Not a cash refund.
+      - name: reinstatement_written_premium
+        description: REINSTATEMENT written premium.
+      - name: transaction_count
+        description: Trusted transactions.
+      - name: earned_premium
+        description: Earned premium recognized in the month.
+      - name: unearned_premium_reserve
+        description: Closing unearned premium reserve.
+
+  - name: mart_unearned_premium
+    description: >
+      Grain: one row per reporting perspective x month x product x state.
+      Unearned premium rollforward: opening + net written - earned = closing.
+    columns:
+      - name: unearned_premium_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: reporting_perspective
+        description: ACCOUNTING_AS_OF or EFFECTIVE_DATE.
+      - name: reporting_month
+        description: Month.
+      - name: product_code
+        description: Product.
+      - name: state_code
+        description: State.
+      - name: opening_unearned_premium
+        description: Prior month closing balance.
+      - name: net_written_premium
+        description: Net written premium in the month.
+      - name: new_business_written_premium
+        description: Component of written premium.
+      - name: renewal_written_premium
+        description: Component of written premium.
+      - name: endorsement_premium_adjustments
+        description: Component of written premium.
+      - name: cancellation_return_premium
+        description: Component of written premium.
+      - name: reinstatement_written_premium
+        description: Component of written premium.
+      - name: earned_premium
+        description: Earned premium in the month.
+      - name: closing_unearned_premium
+        description: Closing balance computed from future allocations.
+      - name: rollforward_variance
+        description: opening + written - earned - closing; expected 0.
+
+  - name: mart_policy_profitability_inputs
+    description: >
+      Grain: one row per valid policy term. Premium and commission inputs for
+      downstream analysis. Not an underwriting profitability measure: losses, LAE,
+      taxes, fees and reinsurance are not modeled.
+    columns:
+      - name: policy_term_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: policy_id
+        description: Policy.
+      - name: customer_id
+        description: Customer.
+      - name: agency_id
+        description: Agency.
+      - name: product_code
+        description: Product.
+      - name: state_code
+        description: State.
+      - name: business_type
+        description: NEW_BUSINESS or RENEWAL.
+      - name: billing_plan
+        description: Billing plan.
+      - name: effective_date
+        description: Term start.
+      - name: expiration_date
+        description: Term end.
+      - name: term_status
+        description: Status.
+      - name: covered_days
+        description: Days covered.
+      - name: net_written_premium
+        description: Trusted net written premium through the as-of date.
+      - name: earned_premium_to_date
+        description: Earned premium through the as-of date (as-of perspective).
+      - name: unearned_premium_reserve
+        description: Unearned premium at the as-of date.
+      - name: expected_commission_amount
+        description: Expected commission.
+      - name: recorded_commission_amount
+        description: Recorded commission.
+      - name: commission_to_earned_ratio
+        description: expected commission / earned premium to date; null when earned is zero.
+
+  - name: mart_premium_receivables
+    description: >
+      Grain: one row per billing account at the data as-of date. Balance = trusted
+      billed - allocated net cash. Past-due aging by FIFO application of net cash
+      to net billings in due-date order.
+    columns:
+      - name: billing_account_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: policy_id
+        description: Policy.
+      - name: customer_id
+        description: Customer.
+      - name: agency_id
+        description: Agency.
+      - name: product_code
+        description: Product.
+      - name: state_code
+        description: State.
+      - name: policy_status
+        description: Policy status.
+      - name: total_billed_amount
+        description: Net billed.
+      - name: total_charges_amount
+        description: Positive billings.
+      - name: total_credits_amount
+        description: Negative billings.
+      - name: total_receipts_amount
+        description: Customer receipts.
+      - name: total_payment_reversals_amount
+        description: Returned payments (negative).
+      - name: total_refunds_amount
+        description: Cash refunds (negative).
+      - name: net_cash_amount
+        description: Receipts + reversals + refunds.
+      - name: billed_due_to_date_amount
+        description: Net billings due on or before the as-of date.
+      - name: oldest_unpaid_due_date
+        description: Oldest due date not covered by net cash (FIFO).
+      - name: account_balance_amount
+        description: Billed - net cash.
+      - name: outstanding_receivable_amount
+        description: Positive balance.
+      - name: credit_balance_amount
+        description: Negative balance (customer credit).
+      - name: past_due_amount
+        description: Due-to-date billings not covered by cash, capped at the receivable.
+      - name: days_past_due
+        description: Days since the oldest unpaid due date, when past due.
+      - name: aging_bucket
+        description: CURRENT, 1-30, 31-60, 61-90 or 90+.
+        data_tests:
+          - accepted_values:
+              arguments: {values: [CURRENT, "1-30", "31-60", "61-90", "90+"]}
+      - name: balance_status
+        description: RECEIVABLE, CREDIT_BALANCE or SETTLED.
+
+  - name: mart_billing_reconciliation
+    description: >
+      Grain: one row per policy term. Trusted written premium vs trusted billed
+      premium (expected equal once billing is complete) and term-level cash.
+    columns:
+      - name: policy_term_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: net_written_premium
+        description: Trusted written premium for the term.
+      - name: billed_amount
+        description: Trusted billed amount.
+      - name: receipts_amount
+        description: Allocated receipts.
+      - name: payment_reversals_amount
+        description: Allocated payment reversals.
+      - name: refunds_amount
+        description: Allocated refunds.
+      - name: net_cash_amount
+        description: Allocated net cash.
+      - name: quarantined_records
+        description: Quarantined transactions or billing linked to the term.
+      - name: is_billing_complete
+        description: Term expired by the as-of date or cancelled without reinstatement.
+      - name: billing_variance_amount
+        description: billed - written.
+      - name: term_balance_amount
+        description: billed - net cash.
+      - name: tolerance_amount
+        description: Reconciliation tolerance.
+      - name: reconciliation_status
+        description: RECONCILED, VARIANCE, OVER_BILLED, BILLING_IN_PROGRESS or NOT_EVALUATED.
+        data_tests:
+          - accepted_values:
+              arguments: {values: [RECONCILED, VARIANCE, OVER_BILLED, BILLING_IN_PROGRESS, NOT_EVALUATED]}
+
+  - name: mart_commission_reconciliation
+    description: >
+      Grain: one row per policy transaction referenced by expected or recorded
+      commissions, with agency and product attributes.
+    columns:
+      - name: policy_transaction_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: commission_transaction_id
+        description: Recorded commission record (first id when several).
+      - name: agency_id
+        description: Agency.
+      - name: agency_name
+        description: Agency name.
+      - name: product_code
+        description: Product.
+      - name: transaction_type
+        description: Policy transaction type.
+      - name: accounting_period
+        description: Accounting period of the policy transaction (or commission posting month when the transaction is unknown).
+      - name: expected_commission_rate
+        description: Historical schedule rate.
+      - name: recorded_commission_rate
+        description: Recorded rate.
+      - name: expected_commission_amount
+        description: Expected commission.
+      - name: recorded_commission_amount
+        description: Recorded commission.
+      - name: commission_variance_amount
+        description: recorded - expected.
+      - name: is_chargeback
+        description: Cancellation chargeback.
+      - name: reconciliation_status
+        description: Reconciliation result.
+      - name: is_reconciled
+        description: MATCHED or not evaluable because the transaction is quarantined.
+
+  - name: mart_month_end_close
+    description: >
+      Grain: one row per accounting month (ACCOUNTING_AS_OF, all products and
+      states). Simulated close status; nothing is audited or formally approved.
+    columns:
+      - name: accounting_period
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: opening_unearned_premium
+        description: Opening UPR.
+      - name: net_written_premium
+        description: Written premium in the period.
+      - name: earned_premium
+        description: Earned premium in the period.
+      - name: closing_unearned_premium
+        description: Closing UPR.
+      - name: unearned_rollforward_variance
+        description: Rollforward variance (expected 0).
+      - name: quarantined_written_premium
+        description: Written premium of quarantined transactions in the period (excluded from the figures above).
+      - name: billed_premium
+        description: Trusted billed premium.
+      - name: gross_cash_receipts
+        description: Settled receipts.
+      - name: refunds_paid
+        description: Settled refunds (negative).
+      - name: net_cash_received
+        description: Receipts + payment reversals + refunds.
+      - name: unallocated_cash
+        description: Cash received for unknown accounts.
+      - name: outstanding_receivables
+        description: Sum of positive account balances at month end.
+      - name: customer_credit_balances
+        description: Sum of negative account balances at month end.
+      - name: expected_commissions
+        description: Expected commissions on transactions in the period.
+      - name: recorded_commissions
+        description: Commissions booked in the period.
+      - name: failed_reconciliation_checks
+        description: Checks with unexplained variance.
+      - name: unresolved_critical_exceptions
+        description: CRITICAL exceptions assigned to the period.
+      - name: data_completeness_status
+        description: COMPLETE when all six control categories were received.
+      - name: reporting_cutoff_timestamp
+        description: End of the close day (exclusive cutoff).
+      - name: period_status
+        description: OPEN, EXCEPTIONS_OUTSTANDING, READY_FOR_REVIEW or CLOSED.
+        data_tests:
+          - accepted_values:
+              arguments: {values: [OPEN, EXCEPTIONS_OUTSTANDING, READY_FOR_REVIEW, CLOSED]}
+
+  - name: mart_financial_quality_exceptions
+    description: >
+      Grain: one row per exception: record-level rule violations and non-passing
+      reconciliation checks, with rule metadata and recommended action.
+    columns:
+      - name: exception_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: rule_id
+        description: Rule.
+        data_tests: [not_null]
+      - name: rule_name
+        description: Rule name.
+      - name: rule_category
+        description: COMPLETENESS, UNIQUENESS, VALIDITY, REFERENTIAL_INTEGRITY, FINANCIAL_INTEGRITY, TEMPORAL_CONSISTENCY, RECONCILIATION or PROCESSING_TIMELINESS.
+      - name: severity
+        description: CRITICAL, HIGH, MEDIUM or LOW.
+        data_tests:
+          - accepted_values:
+              arguments: {values: [CRITICAL, HIGH, MEDIUM, LOW]}
+      - name: exception_class
+        description: DATA_QUALITY_VIOLATION, RECONCILIATION_DISCREPANCY, LEGITIMATE_BUSINESS_EXCEPTION or ANOMALY_FOR_REVIEW.
+      - name: blocks_trusted_reporting
+        description: Whether the rule keeps the record out of trusted models.
+      - name: source_system
+        description: System responsible for the record.
+      - name: source_table
+        description: Raw table of the record.
+      - name: source_record_id
+        description: Row-level source locator.
+      - name: business_key
+        description: Business identifier.
+      - name: policy_id
+        description: Policy, when applicable.
+      - name: policy_term_id
+        description: Term, when applicable.
+      - name: billing_account_id
+        description: Billing account, when applicable.
+      - name: agency_id
+        description: Agency, when applicable.
+      - name: accounting_period
+        description: Period affected.
+      - name: exception_description
+        description: Human-readable description.
+      - name: observed_value
+        description: Observed value.
+      - name: expected_condition
+        description: Condition the record should satisfy.
+      - name: expected_amount
+        description: Expected amount, when applicable.
+      - name: actual_amount
+        description: Actual amount.
+      - name: signed_variance
+        description: actual - expected.
+      - name: absolute_variance
+        description: abs(signed_variance).
+      - name: tolerance
+        description: Monetary tolerance.
+      - name: financial_impact
+        description: Signed amount affected, when calculable.
+      - name: recommended_action
+        description: Recommended action.
+      - name: check_status
+        description: For reconciliation exceptions, FAIL or EXPLAINED.
+      - name: resolution_status
+        description: UNRESOLVED (no resolution workflow is simulated).
+      - name: detected_at
+        description: dbt run start time.
+      - name: batch_id
+        description: Source batch.
+
+  - name: mart_financial_quality_summary
+    description: >
+      Grain: one row per accounting period x check family. pass_rate denominator is
+      all executed checks in the cell.
+    columns:
+      - name: quality_summary_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: accounting_period
+        description: Period.
+      - name: check_family
+        description: Check family.
+      - name: total_checks
+        description: Checks executed.
+      - name: passed_checks
+        description: PASS.
+      - name: explained_checks
+        description: EXPLAINED.
+      - name: failed_checks
+        description: FAIL.
+      - name: pass_rate
+        description: passed / total.
+      - name: total_absolute_variance
+        description: Sum of absolute variances.
+      - name: total_absolute_unexplained_variance
+        description: Sum of absolute unexplained variances.
+      - name: period_critical_exceptions
+        description: CRITICAL exceptions in the period (all families).
+      - name: period_high_exceptions
+        description: HIGH exceptions in the period.
+      - name: period_total_exceptions
+        description: All exceptions in the period.

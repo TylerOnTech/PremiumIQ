@@ -1,0 +1,21 @@
+snapshots:
+  - name: snap_month_end_close
+    relation: ref('mart_month_end_close')
+    description: >
+      Simulated immutable month-end record. Each `dbt snapshot` run captures the
+      close figures; if a previously captured period's figures change, the old
+      version is end-dated and a new version inserted, so any restatement of a
+      period is visible instead of silently overwriting it.
+    config:
+      unique_key: accounting_period
+      strategy: check
+      check_cols:
+        - opening_unearned_premium
+        - net_written_premium
+        - earned_premium
+        - closing_unearned_premium
+        - billed_premium
+        - net_cash_received
+        - expected_commissions
+        - recorded_commissions
+        - period_status

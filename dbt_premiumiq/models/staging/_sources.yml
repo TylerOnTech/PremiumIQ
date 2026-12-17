@@ -1,0 +1,38 @@
+version: 2
+
+sources:
+  - name: raw
+    description: >
+      Synthetic source-system extracts loaded by scripts/load_duckdb.py or
+      scripts/load_bigquery.py. All data is simulated.
+    schema: "{{ env_var('PREMIUMIQ_RAW_SCHEMA', 'raw') }}"
+    loaded_at_field: ingested_at
+    tables:
+      - name: raw_agencies
+        description: Agency management system extract (one row per agency).
+      - name: raw_customers
+        description: CRM extract of synthetic customers.
+      - name: raw_policies
+        description: Policy administration system (PAS) policy header records.
+      - name: raw_policy_terms
+        description: PAS policy terms; one row per term (new business or renewal).
+      - name: raw_policy_coverages
+        description: PAS coverages as rated at term inception.
+      - name: raw_policy_transactions
+        description: >
+          PAS financial transactions. Signed written premium; positive for new business,
+          renewal, reinstatement and premium-increasing endorsements, negative for
+          cancellations and premium-decreasing endorsements; reversals carry the
+          negative of the transaction they offset.
+      - name: raw_billing_transactions
+        description: Billing system charges (+) and credits (-) by billing account.
+      - name: raw_payments
+        description: >
+          Payment processor activity. Receipts are positive; payment reversals and
+          refunds are negative. Only SETTLED rows are cash.
+      - name: raw_commission_transactions
+        description: Commission system records (commissions +, chargebacks -).
+      - name: raw_accounting_control_totals
+        description: >
+          Independent control totals (GL subledger, billing subledger, bank statement,
+          commission system) computed outside the warehouse from the clean baseline.

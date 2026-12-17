@@ -1,0 +1,61 @@
+[project]
+name = "premiumiq"
+version = "0.1.0"
+description = "Insurance premium recognition and financial reconciliation engine (dbt + BigQuery)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "faker>=30,<41",
+    "pyarrow>=17",
+    "pandas>=2.2",
+    "duckdb>=1.1",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dbt = [
+    "dbt-core>=1.9,<1.13",
+    "dbt-duckdb>=1.9,<1.13",
+]
+bigquery = [
+    "dbt-bigquery>=1.9,<1.13",
+    "google-cloud-bigquery>=3.25",
+]
+dashboard = [
+    "streamlit>=1.40",
+    "plotly>=5.24",
+]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "sqlfluff>=3.2",
+    "sqlfluff-templater-dbt>=3.2",
+]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["dbt_premiumiq/target", "dbt_premiumiq/dbt_packages", ".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+ignore = ["SIM108"]  # if/else blocks are clearer than ternaries for financial branches
+
+[tool.ruff.lint.isort]
+known-first-party = ["premiumiq"]
+# dashboard modules are imported from dashboard/ by Streamlit, not as a package
+known-local-folder = ["charts", "data", "views"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: requires a built local DuckDB warehouse (run `make build` first)",
+]

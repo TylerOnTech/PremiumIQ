@@ -1,0 +1,353 @@
+version: 2
+
+models:
+  - name: int_policy_terms_validated
+    description: >
+      Grain: one row per policy term (first delivery). Resolves product, state,
+      agency and billing account from the policy and validates term dates
+      (effective date before issue date, non-contiguous renewal, expiration on or
+      before effective) and coverage premium totals.
+    columns:
+      - name: policy_term_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: policy_id
+        description: Parent policy.
+      - name: business_type
+        description: NEW_BUSINESS for term 1, RENEWAL otherwise; drives commission rates.
+      - name: term_days
+        description: Days in [effective_date, expiration_date).
+      - name: is_invalid_effective_date
+        description: Rule DQ005. Blocks all transactions on the term.
+      - name: is_invalid_term_period
+        description: Rule DQ006. Blocks all transactions on the term.
+      - name: is_coverage_premium_mismatch
+        description: Rule DQ026 (review only).
+
+  - name: int_policy_transaction_reversals
+    description: >
+      Grain: one row per REVERSAL transaction (first delivery), paired with the
+      transaction it offsets. A valid reversal references an existing transaction
+      on the same term and effective date, for exactly the negative amount, once.
+    columns:
+      - name: reversal_transaction_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: original_transaction_id
+        description: Transaction being reversed.
+      - name: is_missing_reference
+        description: Reversal has no reference (DQ009).
+      - name: is_unknown_original
+        description: Referenced transaction does not exist (DQ009).
+      - name: is_amount_mismatch
+        description: Reversal amount is not the negative of the original (DQ010).
+      - name: is_attribute_mismatch
+        description: Different term or effective date than the original (DQ010).
+      - name: is_multiple_reversal
+        description: Original reversed more than once (DQ010).
+
+  - name: int_policy_transactions_validated
+    description: >
+      Grain: one row per delivered policy transaction row, duplicates included.
+      Applies record-level rules, sets quarantine_reason for failing rows (nothing
+      is dropped) and assigns the accounting period: the posting month, moved
+      forward to the first period still open on the processing date.
+    columns:
+      - name: source_record_id
+        description: Primary key (row-level).
+        data_tests: [unique, not_null]
+      - name: transaction_id
+        description: Business key; repeated for duplicate deliveries.
+      - name: accounting_period
+        description: greatest(posting month, first period open on the processing date).
+      - name: posting_month
+        description: Month of the source accounting_posting_date.
+      - name: effective_month
+        description: Month of the transaction effective date.
+      - name: is_posted_to_closed_period
+        description: Posting month was closed when processed (DQ023, legitimate, not quarantined).
+      - name: quarantine_reason
+        description: First failing blocking rule; null when the record passed.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [DUPLICATE_DELIVERY, UNKNOWN_POLICY_TERM, INVALID_POLICY_REFERENCE, PARENT_TERM_INVALID,
+                         INVALID_AMOUNT, INVALID_CLASSIFICATION, EFFECTIVE_DATE_OUTSIDE_TERM,
+                         REVERSAL_REFERENCE_INVALID, REVERSAL_AMOUNT_INVALID, REVERSED_TRANSACTION_QUARANTINED]
+
+  - name: int_coverage_event_checks
+    description: >
+      Grain: one row per valid CANCELLATION or REINSTATEMENT transaction.
+      Recomputes the pro-rata return premium (cancellation) or restored premium
+      (reinstatement) from the term's validated premium layers and compares it to
+      the booked amount (DQ008 / DQ024).
+    columns:
+      - name: transaction_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: booked_amount
+        description: Written premium booked by the policy system.
+      - name: expected_amount
+        description: -sum(layer - cumulative(layer, c)) for cancellations; +sum(layer - cumulative(layer, r)) for reinstatements.
+      - name: variance_amount
+        description: booked - expected.
+      - name: is_premium_mismatch
+        description: abs(variance) above the reconciliation tolerance.
+
+  - name: int_policy_coverage_periods
+    description: >
+      Grain: one row per continuous coverage segment of a valid term. Cancellation
+      ends segment 1; reinstatement opens segment 2. Intervals are [start, end).
+    columns:
+      - name: coverage_segment_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: policy_term_id
+        description: Term.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_policy_term')
+                field: policy_term_id
+      - name: segment_number
+        description: 1 or 2.
+      - name: segment_start
+        description: Inclusive start.
+      - name: segment_end
+        description: Exclusive end.
+      - name: segment_end_reason
+        description: CANCELLATION or EXPIRATION.
+      - name: covered_days
+        description: Days in the segment.
+
+  - name: int_premium_allocation_components
+    description: >
+      Grain: one row per (booking transaction, premium layer). Layers are trusted
+      NEW_BUSINESS, RENEWAL, ENDORSEMENT and REVERSAL transactions earned over
+      [effective date, term expiration). A cancellation adds a sign -1 component
+      over [cancellation date, layer end) for each earlier layer; a reinstatement
+      adds a sign +1 component over [reinstatement date, layer end).
+    columns:
+      - name: allocation_component_id
+        description: Primary key (hash of source and layer transaction).
+        data_tests: [unique, not_null]
+      - name: source_transaction_id
+        description: Transaction that books the component.
+      - name: layer_transaction_id
+        description: Premium layer whose allocation is used.
+      - name: layer_amount_cents
+        description: Layer premium in integer cents.
+      - name: layer_total_days
+        description: Days in the layer interval (denominator of the daily pro-rata rate).
+      - name: allocation_sign
+        description: +1 or -1.
+      - name: component_start
+        description: Inclusive start of the component.
+      - name: component_end
+        description: Exclusive end of the component.
+      - name: known_month_as_of
+        description: Accounting period of the booking transaction.
+      - name: known_month_effective
+        description: Effective month of the booking transaction.
+    data_tests:
+      - expression_is_true:
+          arguments:
+            expression: "component_end > component_start and layer_total_days > 0"
+
+  - name: int_premium_recognition_schedule
+    description: >
+      Grain: one row per allocation component per overlapping calendar month.
+      allocated_cents = sign * (cumulative(slice_end) - cumulative(slice_start))
+      with cumulative() the layer's daily pro-rata allocation in integer cents,
+      rounded half away from zero. Monthly interval overlap, not daily expansion.
+    columns:
+      - name: allocation_component_id
+        description: Component.
+        data_tests: [not_null]
+      - name: allocation_month
+        description: Calendar month of the slice.
+      - name: slice_start
+        description: Inclusive start of the slice within the month.
+      - name: slice_end
+        description: Exclusive end of the slice within the month.
+      - name: covered_days
+        description: Days in the slice.
+      - name: allocated_cents
+        description: Signed premium allocated to the slice, integer cents.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [allocation_component_id, allocation_month]
+
+  - name: int_policy_term_monthly_premium
+    description: >
+      Grain: one row per policy term per reporting month (through the as-of month)
+      with activity or a non-zero unearned balance. Written, earned and unearned
+      premium in integer cents for the ACCOUNTING_AS_OF and EFFECTIVE_DATE
+      perspectives. Earned and unearned are both read from the schedule.
+    columns:
+      - name: policy_term_id
+        description: Term.
+        data_tests: [not_null]
+      - name: reporting_month
+        description: Reporting month.
+      - name: written_as_of_cents
+        description: Trusted written premium booked in the accounting period.
+      - name: earned_as_of_cents
+        description: Allocations recognized in greatest(accounting period, allocation month).
+      - name: unearned_as_of_cents
+        description: Allocations booked by the month whose allocation month is later.
+      - name: written_effective_cents
+        description: Trusted written premium by effective month.
+      - name: earned_effective_cents
+        description: Allocations by allocation month.
+      - name: unearned_effective_cents
+        description: Allocations effective by the month whose allocation month is later.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [policy_term_id, reporting_month]
+
+  - name: int_billing_account_activity
+    description: >
+      Grain: one row per billing account per month with trusted billing or
+      allocated cash activity (sparse). Running balance = billed - allocated net cash.
+    columns:
+      - name: billing_account_id
+        description: Billing account.
+        data_tests: [not_null]
+      - name: activity_month
+        description: Month of activity.
+      - name: billed_amount
+        description: Net billed (charges + credits).
+      - name: net_cash_amount
+        description: Receipts + payment reversals + refunds (signed).
+      - name: closing_balance_amount
+        description: Cumulative billed - cumulative net cash through the month.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [billing_account_id, activity_month]
+
+  - name: int_payment_reconciliation
+    description: >
+      Grain: one row per delivered payment row. Classifies each record as MATCHED,
+      UNMATCHED_ACCOUNT, NOT_SETTLED, INVALID_STATUS or DUPLICATE and derives
+      recognized (cash), allocated (applied to an account) and unallocated cash.
+    columns:
+      - name: source_record_id
+        description: Primary key (row-level).
+        data_tests: [unique, not_null]
+      - name: reconciliation_status
+        description: Cash classification.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [MATCHED, UNMATCHED_ACCOUNT, NOT_SETTLED, INVALID_STATUS, DUPLICATE]
+      - name: recognized_cash_amount
+        description: Signed cash for first-delivery SETTLED rows with valid status.
+      - name: allocated_cash_amount
+        description: Recognized cash applied to a known billing account.
+      - name: unallocated_cash_amount
+        description: Recognized cash for an unknown billing account (held in suspense).
+
+  - name: int_commission_expected
+    description: >
+      Grain: one row per trusted policy transaction. Expected commission =
+      round(written premium x rate, 2) with the rate in force at the term
+      effective date for the product and business type.
+    columns:
+      - name: transaction_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: expected_commission_rate
+        description: Historical schedule rate.
+      - name: expected_commission_amount
+        description: Signed expected commission (cancellations are chargebacks).
+      - name: expected_posting_month
+        description: Month the commission system is expected to book it.
+
+  - name: int_commission_reconciliation
+    description: >
+      Grain: one row per policy transaction id appearing in expected or recorded
+      commissions. Recorded commissions are aggregated per transaction before the
+      join, preventing fan-out.
+    columns:
+      - name: policy_transaction_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: commission_variance_amount
+        description: recorded - expected.
+      - name: reconciliation_status
+        description: MATCHED, RATE_MISMATCH, AMOUNT_MISMATCH, BASIS_MISMATCH, MISSING_COMMISSION, ORPHANED_COMMISSION or RELATED_TRANSACTION_QUARANTINED.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [MATCHED, RATE_MISMATCH, AMOUNT_MISMATCH, BASIS_MISMATCH, MISSING_COMMISSION,
+                         ORPHANED_COMMISSION, RELATED_TRANSACTION_QUARANTINED]
+
+  - name: int_accounting_period_controls
+    description: >
+      Grain: one row per independent control total. Compares the control to the
+      warehouse total for the same cell, subtracts variance explained by records
+      the warehouse already flagged, and sets PASS / EXPLAINED / FAIL.
+    columns:
+      - name: control_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: warehouse_amount
+        description: Warehouse total for the control cell.
+      - name: variance_amount
+        description: warehouse - control.
+      - name: explained_variance_amount
+        description: Portion of the variance attributable to already-flagged records.
+      - name: unexplained_variance_amount
+        description: variance - explained (0 when the variance is attributed to quarantine).
+      - name: explanation_basis
+        description: >
+          QUANTIFIED when the explained amount is computed from flagged records;
+          ATTRIBUTED_TO_QUARANTINE for earned / unearned cells with quarantined premium,
+          where the effect cannot be quantified and the whole variance is attributed.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [QUANTIFIED, ATTRIBUTED_TO_QUARANTINE]
+      - name: control_status
+        description: PASS, EXPLAINED or FAIL.
+
+  - name: int_reconciliation_checks
+    description: >
+      Grain: one row per executed reconciliation check (families REC001-REC005,
+      CONTROL, COMMISSION) with expected, actual, variance, tolerance and status.
+    columns:
+      - name: check_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: check_family
+        description: Check family.
+      - name: check_status
+        description: PASS, EXPLAINED or FAIL.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [PASS, EXPLAINED, FAIL]
+
+  - name: int_financial_data_quality_violations
+    description: >
+      Grain: one row per (rule, source record) violation from record-level rules
+      DQ001-DQ027. Rule metadata comes from the dq_rule_catalog seed.
+    columns:
+      - name: violation_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: rule_id
+        description: Rule identifier.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dq_rule_catalog')
+                field: rule_id
+      - name: source_record_id
+        description: Source row that violated the rule (traceability).
+      - name: financial_impact
+        description: Signed amount affected, when calculable.

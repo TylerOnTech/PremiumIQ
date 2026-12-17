@@ -1,0 +1,290 @@
+# Unit tests for the financially critical transformations. Expected values were
+# computed by hand with exact fractions (round half away from zero applied to
+# cumulative cents), not by running the SQL under test.
+
+unit_tests:
+
+  - name: ut_schedule_annual_policy_worked_example
+    description: >
+      $1,200 annual policy, 2025-01-01 to 2026-01-01 (365 days). Monthly earned
+      premium follows actual days; Jan-Jun sum to 595.07 (181/365 of 1,200), not
+      600.00, and the 12 months sum exactly to 1,200.00.
+    model: int_premium_recognition_schedule
+    given:
+      - input: ref('int_premium_allocation_components')
+        rows:
+          - {allocation_component_id: c1, policy_term_id: T1, source_transaction_id: N1, source_transaction_type: NEW_BUSINESS, layer_transaction_id: N1, layer_amount_cents: 120000, layer_start: 2025-01-01, layer_end: 2026-01-01, layer_total_days: 365, allocation_sign: 1, component_start: 2025-01-01, component_end: 2026-01-01, known_month_as_of: 2024-12-01, known_month_effective: 2025-01-01}
+    expect:
+      rows:
+        - {allocation_month: 2025-01-01, covered_days: 31, allocated_cents: 10192}
+        - {allocation_month: 2025-02-01, covered_days: 28, allocated_cents: 9205}
+        - {allocation_month: 2025-03-01, covered_days: 31, allocated_cents: 10192}
+        - {allocation_month: 2025-04-01, covered_days: 30, allocated_cents: 9863}
+        - {allocation_month: 2025-05-01, covered_days: 31, allocated_cents: 10192}
+        - {allocation_month: 2025-06-01, covered_days: 30, allocated_cents: 9863}
+        - {allocation_month: 2025-07-01, covered_days: 31, allocated_cents: 10192}
+        - {allocation_month: 2025-08-01, covered_days: 31, allocated_cents: 10191}
+        - {allocation_month: 2025-09-01, covered_days: 30, allocated_cents: 9863}
+        - {allocation_month: 2025-10-01, covered_days: 31, allocated_cents: 10192}
+        - {allocation_month: 2025-11-01, covered_days: 30, allocated_cents: 9863}
+        - {allocation_month: 2025-12-01, covered_days: 31, allocated_cents: 10192}
+
+  - name: ut_schedule_leap_year
+    description: $1,200 over 2024-01-01 to 2025-01-01 (366 days); February has 29 covered days.
+    model: int_premium_recognition_schedule
+    given:
+      - input: ref('int_premium_allocation_components')
+        rows:
+          - {allocation_component_id: c1, policy_term_id: T1, source_transaction_id: N1, source_transaction_type: NEW_BUSINESS, layer_transaction_id: N1, layer_amount_cents: 120000, layer_start: 2024-01-01, layer_end: 2025-01-01, layer_total_days: 366, allocation_sign: 1, component_start: 2024-01-01, component_end: 2025-01-01, known_month_as_of: 2024-01-01, known_month_effective: 2024-01-01}
+    expect:
+      rows:
+        - {allocation_month: 2024-01-01, covered_days: 31, allocated_cents: 10164}
+        - {allocation_month: 2024-02-01, covered_days: 29, allocated_cents: 9508}
+        - {allocation_month: 2024-03-01, covered_days: 31, allocated_cents: 10164}
+        - {allocation_month: 2024-04-01, covered_days: 30, allocated_cents: 9836}
+        - {allocation_month: 2024-05-01, covered_days: 31, allocated_cents: 10164}
+        - {allocation_month: 2024-06-01, covered_days: 30, allocated_cents: 9836}
+        - {allocation_month: 2024-07-01, covered_days: 31, allocated_cents: 10164}
+        - {allocation_month: 2024-08-01, covered_days: 31, allocated_cents: 10164}
+        - {allocation_month: 2024-09-01, covered_days: 30, allocated_cents: 9836}
+        - {allocation_month: 2024-10-01, covered_days: 31, allocated_cents: 10164}
+        - {allocation_month: 2024-11-01, covered_days: 30, allocated_cents: 9836}
+        - {allocation_month: 2024-12-01, covered_days: 31, allocated_cents: 10164}
+
+  - name: ut_schedule_six_month_mid_month_policy
+    description: >
+      Six-month auto policy effective mid-month (2025-03-15 to 2025-09-15, 184 days,
+      $600). Partial first and last months; slices sum to 60,000 cents.
+    model: int_premium_recognition_schedule
+    given:
+      - input: ref('int_premium_allocation_components')
+        rows:
+          - {allocation_component_id: c1, policy_term_id: T1, source_transaction_id: N1, source_transaction_type: NEW_BUSINESS, layer_transaction_id: N1, layer_amount_cents: 60000, layer_start: 2025-03-15, layer_end: 2025-09-15, layer_total_days: 184, allocation_sign: 1, component_start: 2025-03-15, component_end: 2025-09-15, known_month_as_of: 2025-03-01, known_month_effective: 2025-03-01}
+    expect:
+      rows:
+        - {allocation_month: 2025-03-01, covered_days: 17, allocated_cents: 5543}
+        - {allocation_month: 2025-04-01, covered_days: 30, allocated_cents: 9783}
+        - {allocation_month: 2025-05-01, covered_days: 31, allocated_cents: 10109}
+        - {allocation_month: 2025-06-01, covered_days: 30, allocated_cents: 9782}
+        - {allocation_month: 2025-07-01, covered_days: 31, allocated_cents: 10109}
+        - {allocation_month: 2025-08-01, covered_days: 31, allocated_cents: 10109}
+        - {allocation_month: 2025-09-01, covered_days: 14, allocated_cents: 4565}
+
+  - name: ut_schedule_cancellation_offsets_remaining_premium
+    description: >
+      Pro-rata cancellation effective 2025-04-16 of the $1,200 annual layer. The
+      cancellation component is the exact negative of the layer's allocation from
+      the cancellation date, so April nets to 9,863 - 4,931 = 4,932 cents (15 days)
+      and later months net to zero. Total removed = 85,479 cents (return premium).
+    model: int_premium_recognition_schedule
+    given:
+      - input: ref('int_premium_allocation_components')
+        rows:
+          - {allocation_component_id: c2, policy_term_id: T1, source_transaction_id: C1, source_transaction_type: CANCELLATION, layer_transaction_id: N1, layer_amount_cents: 120000, layer_start: 2025-01-01, layer_end: 2026-01-01, layer_total_days: 365, allocation_sign: -1, component_start: 2025-04-16, component_end: 2026-01-01, known_month_as_of: 2025-04-01, known_month_effective: 2025-04-01}
+    expect:
+      rows:
+        - {allocation_month: 2025-04-01, allocated_cents: -4931}
+        - {allocation_month: 2025-05-01, allocated_cents: -10192}
+        - {allocation_month: 2025-06-01, allocated_cents: -9863}
+        - {allocation_month: 2025-07-01, allocated_cents: -10192}
+        - {allocation_month: 2025-08-01, allocated_cents: -10191}
+        - {allocation_month: 2025-09-01, allocated_cents: -9863}
+        - {allocation_month: 2025-10-01, allocated_cents: -10192}
+        - {allocation_month: 2025-11-01, allocated_cents: -9863}
+        - {allocation_month: 2025-12-01, allocated_cents: -10192}
+
+  - name: ut_schedule_midterm_endorsement_earns_only_from_effective_date
+    description: >
+      An endorsement of +$246.58 effective 2025-07-01 on a term expiring 2026-01-01
+      earns only over its own 184-day interval; nothing is allocated to January-June.
+    model: int_premium_recognition_schedule
+    given:
+      - input: ref('int_premium_allocation_components')
+        rows:
+          - {allocation_component_id: c3, policy_term_id: T1, source_transaction_id: E1, source_transaction_type: ENDORSEMENT, layer_transaction_id: E1, layer_amount_cents: 24658, layer_start: 2025-07-01, layer_end: 2026-01-01, layer_total_days: 184, allocation_sign: 1, component_start: 2025-07-01, component_end: 2026-01-01, known_month_as_of: 2025-07-01, known_month_effective: 2025-07-01}
+    expect:
+      rows:
+        - {allocation_month: 2025-07-01, allocated_cents: 4154}
+        - {allocation_month: 2025-08-01, allocated_cents: 4155}
+        - {allocation_month: 2025-09-01, allocated_cents: 4020}
+        - {allocation_month: 2025-10-01, allocated_cents: 4154}
+        - {allocation_month: 2025-11-01, allocated_cents: 4021}
+        - {allocation_month: 2025-12-01, allocated_cents: 4154}
+
+  - name: ut_schedule_premium_decrease_and_zero_premium
+    description: >
+      A negative endorsement (-$73.00 over 73 days) produces negative earned premium
+      (legitimate, not an error); a zero-premium layer allocates zero.
+    model: int_premium_recognition_schedule
+    given:
+      - input: ref('int_premium_allocation_components')
+        rows:
+          - {allocation_component_id: c4, policy_term_id: T1, source_transaction_id: E2, source_transaction_type: ENDORSEMENT, layer_transaction_id: E2, layer_amount_cents: -7300, layer_start: 2025-10-20, layer_end: 2026-01-01, layer_total_days: 73, allocation_sign: 1, component_start: 2025-10-20, component_end: 2026-01-01, known_month_as_of: 2025-10-01, known_month_effective: 2025-10-01}
+          - {allocation_component_id: c5, policy_term_id: T2, source_transaction_id: N9, source_transaction_type: NEW_BUSINESS, layer_transaction_id: N9, layer_amount_cents: 0, layer_start: 2025-11-01, layer_end: 2025-12-01, layer_total_days: 30, allocation_sign: 1, component_start: 2025-11-01, component_end: 2025-12-01, known_month_as_of: 2025-11-01, known_month_effective: 2025-11-01}
+    expect:
+      rows:
+        - {policy_term_id: T1, allocation_month: 2025-10-01, allocated_cents: -1200}
+        - {policy_term_id: T1, allocation_month: 2025-11-01, allocated_cents: -3000}
+        - {policy_term_id: T1, allocation_month: 2025-12-01, allocated_cents: -3100}
+        - {policy_term_id: T2, allocation_month: 2025-11-01, allocated_cents: 0}
+
+  - name: ut_components_endorsement_reversal_cancellation_reinstatement
+    description: >
+      Term 2025-01-01 to 2026-01-01 with new business, an endorsement, a second
+      endorsement and its reversal, a cancellation on 2025-10-01 and a reinstatement
+      on 2025-10-21. Each layer earns over its own interval; the cancellation offsets
+      every layer from 2025-10-01; the reinstatement restores every layer from
+      2025-10-21, leaving 2025-10-01 to 2025-10-21 as an uncovered gap.
+    model: int_premium_allocation_components
+    given:
+      - input: ref('fct_policy_transactions')
+        rows:
+          - {transaction_id: N1, policy_term_id: T1, transaction_type: NEW_BUSINESS, transaction_effective_date: 2025-01-01, written_premium_amount: 1200.00, term_expiration_date: 2026-01-01, accounting_period: 2024-12-01, effective_month: 2025-01-01, is_trusted: true}
+          - {transaction_id: E1, policy_term_id: T1, transaction_type: ENDORSEMENT, transaction_effective_date: 2025-07-01, written_premium_amount: 246.58, term_expiration_date: 2026-01-01, accounting_period: 2025-07-01, effective_month: 2025-07-01, is_trusted: true}
+          - {transaction_id: E2, policy_term_id: T1, transaction_type: ENDORSEMENT, transaction_effective_date: 2025-03-01, written_premium_amount: 50.00, term_expiration_date: 2026-01-01, accounting_period: 2025-03-01, effective_month: 2025-03-01, is_trusted: true}
+          - {transaction_id: V2, policy_term_id: T1, transaction_type: REVERSAL, transaction_effective_date: 2025-03-01, written_premium_amount: -50.00, term_expiration_date: 2026-01-01, accounting_period: 2025-03-01, effective_month: 2025-03-01, is_trusted: true}
+          - {transaction_id: C1, policy_term_id: T1, transaction_type: CANCELLATION, transaction_effective_date: 2025-10-01, written_premium_amount: -365.00, term_expiration_date: 2026-01-01, accounting_period: 2025-10-01, effective_month: 2025-10-01, is_trusted: true}
+          - {transaction_id: R1, policy_term_id: T1, transaction_type: REINSTATEMENT, transaction_effective_date: 2025-10-21, written_premium_amount: 300.00, term_expiration_date: 2026-01-01, accounting_period: 2025-11-01, effective_month: 2025-10-01, is_trusted: true}
+          - {transaction_id: X1, policy_term_id: T1, transaction_type: ENDORSEMENT, transaction_effective_date: 2025-05-01, written_premium_amount: 999.00, term_expiration_date: 2026-01-01, accounting_period: 2025-05-01, effective_month: 2025-05-01, is_trusted: false}
+    expect:
+      rows:
+        - {source_transaction_id: N1, layer_transaction_id: N1, allocation_sign: 1, component_start: 2025-01-01, component_end: 2026-01-01, known_month_as_of: 2024-12-01}
+        - {source_transaction_id: E1, layer_transaction_id: E1, allocation_sign: 1, component_start: 2025-07-01, component_end: 2026-01-01, known_month_as_of: 2025-07-01}
+        - {source_transaction_id: E2, layer_transaction_id: E2, allocation_sign: 1, component_start: 2025-03-01, component_end: 2026-01-01, known_month_as_of: 2025-03-01}
+        - {source_transaction_id: V2, layer_transaction_id: V2, allocation_sign: 1, component_start: 2025-03-01, component_end: 2026-01-01, known_month_as_of: 2025-03-01}
+        - {source_transaction_id: C1, layer_transaction_id: N1, allocation_sign: -1, component_start: 2025-10-01, component_end: 2026-01-01, known_month_as_of: 2025-10-01}
+        - {source_transaction_id: C1, layer_transaction_id: E1, allocation_sign: -1, component_start: 2025-10-01, component_end: 2026-01-01, known_month_as_of: 2025-10-01}
+        - {source_transaction_id: C1, layer_transaction_id: E2, allocation_sign: -1, component_start: 2025-10-01, component_end: 2026-01-01, known_month_as_of: 2025-10-01}
+        - {source_transaction_id: C1, layer_transaction_id: V2, allocation_sign: -1, component_start: 2025-10-01, component_end: 2026-01-01, known_month_as_of: 2025-10-01}
+        - {source_transaction_id: R1, layer_transaction_id: N1, allocation_sign: 1, component_start: 2025-10-21, component_end: 2026-01-01, known_month_as_of: 2025-11-01}
+        - {source_transaction_id: R1, layer_transaction_id: E1, allocation_sign: 1, component_start: 2025-10-21, component_end: 2026-01-01, known_month_as_of: 2025-11-01}
+        - {source_transaction_id: R1, layer_transaction_id: E2, allocation_sign: 1, component_start: 2025-10-21, component_end: 2026-01-01, known_month_as_of: 2025-11-01}
+        - {source_transaction_id: R1, layer_transaction_id: V2, allocation_sign: 1, component_start: 2025-10-21, component_end: 2026-01-01, known_month_as_of: 2025-11-01}
+
+  - name: ut_cancellation_and_reinstatement_premium_checks
+    description: >
+      Cancellation of the $1,200 annual layer effective 2025-04-16 must book
+      -854.79 (85,479 cents unearned after 105 days); a booked -850.00 is flagged.
+      Reinstatement effective 2025-05-01 restores 805.48 (after 120 days).
+    model: int_coverage_event_checks
+    given:
+      - input: ref('int_policy_transactions_validated')
+        rows:
+          - {transaction_id: N1, policy_term_id: T1, transaction_type: NEW_BUSINESS, transaction_effective_date: 2025-01-01, written_premium_amount: 1200.00, term_expiration_date: 2026-01-01, delivery_sequence: 1, quarantine_reason: null}
+          - {transaction_id: C1, policy_term_id: T1, transaction_type: CANCELLATION, transaction_effective_date: 2025-04-16, written_premium_amount: -854.79, term_expiration_date: 2026-01-01, delivery_sequence: 1, quarantine_reason: null}
+          - {transaction_id: R1, policy_term_id: T1, transaction_type: REINSTATEMENT, transaction_effective_date: 2025-05-01, written_premium_amount: 805.48, term_expiration_date: 2026-01-01, delivery_sequence: 1, quarantine_reason: null}
+          - {transaction_id: N2, policy_term_id: T2, transaction_type: NEW_BUSINESS, transaction_effective_date: 2025-01-01, written_premium_amount: 1200.00, term_expiration_date: 2026-01-01, delivery_sequence: 1, quarantine_reason: null}
+          - {transaction_id: C2, policy_term_id: T2, transaction_type: CANCELLATION, transaction_effective_date: 2025-04-16, written_premium_amount: -850.00, term_expiration_date: 2026-01-01, delivery_sequence: 1, quarantine_reason: null}
+    expect:
+      rows:
+        - {transaction_id: C1, expected_amount: -854.79, is_premium_mismatch: false, is_reinstatement_without_cancellation: false}
+        - {transaction_id: R1, expected_amount: 805.48, is_premium_mismatch: false, is_reinstatement_without_cancellation: false}
+        - {transaction_id: C2, expected_amount: -854.79, is_premium_mismatch: true, is_reinstatement_without_cancellation: false}
+
+  - name: ut_as_of_vs_effective_perspective_backdated_endorsement
+    description: >
+      New business written in January earns 1.00 per month. An endorsement effective
+      in March but booked in April earns 0.10 in March and 0.20 in April. As-of
+      reporting leaves March unchanged and recognizes the 0.10 catch-up in April;
+      effective-date reporting shows it in March.
+    model: int_policy_term_monthly_premium
+    given:
+      - input: ref('int_premium_recognition_schedule')
+        rows:
+          - {policy_term_id: T1, known_month_as_of: 2025-01-01, known_month_effective: 2025-01-01, allocation_month: 2025-01-01, allocated_cents: 100}
+          - {policy_term_id: T1, known_month_as_of: 2025-01-01, known_month_effective: 2025-01-01, allocation_month: 2025-02-01, allocated_cents: 100}
+          - {policy_term_id: T1, known_month_as_of: 2025-01-01, known_month_effective: 2025-01-01, allocation_month: 2025-03-01, allocated_cents: 100}
+          - {policy_term_id: T1, known_month_as_of: 2025-04-01, known_month_effective: 2025-03-01, allocation_month: 2025-03-01, allocated_cents: 10}
+          - {policy_term_id: T1, known_month_as_of: 2025-04-01, known_month_effective: 2025-03-01, allocation_month: 2025-04-01, allocated_cents: 20}
+      - input: ref('fct_policy_transactions')
+        rows:
+          - {policy_term_id: T1, accounting_period: 2025-01-01, effective_month: 2025-01-01, written_premium_amount: 3.00, is_trusted: true}
+          - {policy_term_id: T1, accounting_period: 2025-04-01, effective_month: 2025-03-01, written_premium_amount: 0.30, is_trusted: true}
+    expect:
+      rows:
+        - {reporting_month: 2025-01-01, written_as_of_cents: 300, earned_as_of_cents: 100, unearned_as_of_cents: 200, written_effective_cents: 300, earned_effective_cents: 100, unearned_effective_cents: 200}
+        - {reporting_month: 2025-02-01, written_as_of_cents: 0, earned_as_of_cents: 100, unearned_as_of_cents: 100, written_effective_cents: 0, earned_effective_cents: 100, unearned_effective_cents: 100}
+        - {reporting_month: 2025-03-01, written_as_of_cents: 0, earned_as_of_cents: 100, unearned_as_of_cents: 0, written_effective_cents: 30, earned_effective_cents: 110, unearned_effective_cents: 20}
+        - {reporting_month: 2025-04-01, written_as_of_cents: 30, earned_as_of_cents: 30, unearned_as_of_cents: 0, written_effective_cents: 0, earned_effective_cents: 20, unearned_effective_cents: 0}
+
+  - name: ut_validated_transactions_accounting_period_and_quarantine
+    description: >
+      Endorsement effective 2025-03-15, posted to 2025-03-15 but processed
+      2025-04-10 after March closed on 2025-04-05: assigned to April and flagged as
+      a late posting (not quarantined). The same posting processed 2025-04-03 stays
+      in March. A second delivery is a duplicate; negative new business premium is
+      an invalid classification.
+    model: int_policy_transactions_validated
+    given:
+      - input: ref('stg_policy_transactions')
+        rows:
+          - {transaction_id: E1, policy_id: P1, policy_term_id: T1, transaction_type: ENDORSEMENT, transaction_effective_date: 2025-03-15, processed_date: 2025-04-10, accounting_posting_date: 2025-03-15, written_premium_amount: 25.00, transaction_status: POSTED, delivery_sequence: 1, source_record_id: "PAS:E1"}
+          - {transaction_id: E1, policy_id: P1, policy_term_id: T1, transaction_type: ENDORSEMENT, transaction_effective_date: 2025-03-15, processed_date: 2025-04-10, accounting_posting_date: 2025-03-15, written_premium_amount: 25.00, transaction_status: POSTED, delivery_sequence: 2, source_record_id: "PAS:E1#R2"}
+          - {transaction_id: E2, policy_id: P1, policy_term_id: T1, transaction_type: ENDORSEMENT, transaction_effective_date: 2025-03-15, processed_date: 2025-04-03, accounting_posting_date: 2025-03-15, written_premium_amount: 10.00, transaction_status: POSTED, delivery_sequence: 1, source_record_id: "PAS:E2"}
+          - {transaction_id: N1, policy_id: P1, policy_term_id: T1, transaction_type: NEW_BUSINESS, transaction_effective_date: 2025-01-01, processed_date: 2024-12-20, accounting_posting_date: 2024-12-20, written_premium_amount: -1.00, transaction_status: POSTED, delivery_sequence: 1, source_record_id: "PAS:N1"}
+      - input: ref('int_policy_terms_validated')
+        rows:
+          - {policy_term_id: T1, policy_id: P1, term_number: 1, effective_date: 2025-01-01, expiration_date: 2026-01-01, product_code: HOMEOWNERS, state_code: IN, is_unknown_policy: false, is_invalid_effective_date: false, is_invalid_term_period: false}
+      - input: ref('stg_policies')
+        rows:
+          - {policy_id: P1, product_code: HOMEOWNERS, state_code: IN, delivery_sequence: 1}
+      - input: ref('int_policy_transaction_reversals')
+        rows: []
+    expect:
+      rows:
+        - {source_record_id: "PAS:E1", accounting_period: 2025-04-01, is_posted_to_closed_period: true, quarantine_reason: null}
+        - {source_record_id: "PAS:E1#R2", accounting_period: 2025-04-01, is_posted_to_closed_period: true, quarantine_reason: DUPLICATE_DELIVERY}
+        - {source_record_id: "PAS:E2", accounting_period: 2025-03-01, is_posted_to_closed_period: false, quarantine_reason: null}
+        - {source_record_id: "PAS:N1", accounting_period: 2024-12-01, is_posted_to_closed_period: false, quarantine_reason: INVALID_CLASSIFICATION}
+
+  - name: ut_commission_expected_uses_rate_at_term_inception
+    description: >
+      Homeowners renewal rate changed from 15% to 14% on 2025-01-01. An endorsement
+      in 2025 on a renewal term that began 2024-11-01 keeps 15%; a renewal term
+      starting 2025-03-01 uses 14%; an auto cancellation is a negative chargeback.
+    model: int_commission_expected
+    given:
+      - input: ref('fct_policy_transactions')
+        rows:
+          - {transaction_id: E1, policy_term_id: T1, product_code: HOMEOWNERS, term_number: 2, term_effective_date: 2024-11-01, transaction_type: ENDORSEMENT, accounting_period: 2025-02-01, accounting_posting_date: 2025-02-10, processed_date: 2025-02-10, written_premium_amount: 100.00, is_trusted: true}
+          - {transaction_id: R2, policy_term_id: T2, product_code: HOMEOWNERS, term_number: 3, term_effective_date: 2025-03-01, transaction_type: RENEWAL, accounting_period: 2025-01-01, accounting_posting_date: 2025-01-29, processed_date: 2025-01-29, written_premium_amount: 1000.00, is_trusted: true}
+          - {transaction_id: C3, policy_term_id: T3, product_code: PERSONAL_AUTO, term_number: 1, term_effective_date: 2025-01-15, transaction_type: CANCELLATION, accounting_period: 2025-05-01, accounting_posting_date: 2025-05-02, processed_date: 2025-05-02, written_premium_amount: -333.35, is_trusted: true}
+      - input: ref('commission_rate_schedule')
+        rows:
+          - {product_code: PERSONAL_AUTO, business_type: NEW_BUSINESS, effective_from: 2000-01-01, effective_to: 9999-12-31, commission_rate: 0.1000}
+          - {product_code: HOMEOWNERS, business_type: RENEWAL, effective_from: 2000-01-01, effective_to: 2025-01-01, commission_rate: 0.1500}
+          - {product_code: HOMEOWNERS, business_type: RENEWAL, effective_from: 2025-01-01, effective_to: 9999-12-31, commission_rate: 0.1400}
+    expect:
+      rows:
+        - {transaction_id: E1, expected_commission_rate: 0.1500, expected_commission_amount: 15.00, expected_commission_type: ENDORSEMENT_ADJUSTMENT}
+        - {transaction_id: R2, expected_commission_rate: 0.1400, expected_commission_amount: 140.00, expected_commission_type: RENEWAL_COMMISSION}
+        - {transaction_id: C3, expected_commission_rate: 0.1000, expected_commission_amount: -33.34, expected_commission_type: CANCELLATION_CHARGEBACK}
+
+  - name: ut_payment_reconciliation_cash_recognition
+    description: >
+      Only SETTLED payments with a valid status are cash. Failed and pending
+      payments are not; a payment for an unknown account is recognized but
+      unallocated; a duplicate delivery and an invalid status are excluded.
+    model: int_payment_reconciliation
+    given:
+      - input: ref('stg_payments')
+        rows:
+          - {payment_id: P1, billing_account_id: BA1, payment_transaction_type: PAYMENT, accounting_posting_date: 2025-05-02, payment_amount: 100.00, payment_status: SETTLED, processor_reference: R1, delivery_sequence: 1, source_record_id: "PMT:P1"}
+          - {payment_id: P1, billing_account_id: BA1, payment_transaction_type: PAYMENT, accounting_posting_date: 2025-05-02, payment_amount: 100.00, payment_status: SETTLED, processor_reference: R1, delivery_sequence: 2, source_record_id: "PMT:P1#R2"}
+          - {payment_id: P2, billing_account_id: BA1, payment_transaction_type: PAYMENT, accounting_posting_date: 2025-05-03, payment_amount: 50.00, payment_status: FAILED, processor_reference: R2, delivery_sequence: 1, source_record_id: "PMT:P2"}
+          - {payment_id: P3, billing_account_id: BA1, payment_transaction_type: REFUND, accounting_posting_date: 2025-05-20, payment_amount: -20.00, payment_status: SETTLED, processor_reference: R3, delivery_sequence: 1, source_record_id: "PMT:P3"}
+          - {payment_id: P4, billing_account_id: BA9, payment_transaction_type: PAYMENT, accounting_posting_date: 2025-05-21, payment_amount: 75.00, payment_status: SETTLED, processor_reference: R4, delivery_sequence: 1, source_record_id: "PMT:P4"}
+          - {payment_id: P5, billing_account_id: BA1, payment_transaction_type: PAYMENT, accounting_posting_date: 2025-05-22, payment_amount: 60.00, payment_status: SETLED, processor_reference: R5, delivery_sequence: 1, source_record_id: "PMT:P5"}
+          - {payment_id: P6, billing_account_id: BA1, payment_transaction_type: PAYMENT, accounting_posting_date: 2025-05-23, payment_amount: 40.00, payment_status: PENDING, processor_reference: R6, delivery_sequence: 1, source_record_id: "PMT:P6"}
+      - input: ref('stg_policies')
+        rows:
+          - {billing_account_id: BA1, policy_id: POL1, product_code: HOMEOWNERS, state_code: OH, delivery_sequence: 1}
+    expect:
+      rows:
+        - {source_record_id: "PMT:P1", reconciliation_status: MATCHED, recognized_cash_amount: 100.00, allocated_cash_amount: 100.00}
+        - {source_record_id: "PMT:P1#R2", reconciliation_status: DUPLICATE, recognized_cash_amount: 0, allocated_cash_amount: 0}
+        - {source_record_id: "PMT:P2", reconciliation_status: NOT_SETTLED, recognized_cash_amount: 0, allocated_cash_amount: 0}
+        - {source_record_id: "PMT:P3", reconciliation_status: MATCHED, recognized_cash_amount: -20.00, allocated_cash_amount: -20.00}
+        - {source_record_id: "PMT:P4", reconciliation_status: UNMATCHED_ACCOUNT, recognized_cash_amount: 75.00, allocated_cash_amount: 0}
+        - {source_record_id: "PMT:P5", reconciliation_status: INVALID_STATUS, recognized_cash_amount: 0, allocated_cash_amount: 0}
+        - {source_record_id: "PMT:P6", reconciliation_status: NOT_SETTLED, recognized_cash_amount: 0, allocated_cash_amount: 0}

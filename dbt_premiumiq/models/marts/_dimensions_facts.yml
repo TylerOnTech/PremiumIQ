@@ -1,0 +1,332 @@
+version: 2
+
+models:
+  # ------------------------------------------------------------------ dimensions
+  - name: dim_customer
+    description: "Grain: one row per customer. Synthetic attributes only."
+    columns:
+      - name: customer_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: first_name
+        description: Synthetic first name.
+      - name: last_name
+        description: Synthetic last name.
+      - name: birth_date
+        description: Synthetic birth date.
+      - name: postal_code
+        description: Synthetic postal code.
+      - name: state_code
+        description: State.
+      - name: customer_created_date
+        description: Customer creation date.
+      - name: customer_status
+        description: ACTIVE or INACTIVE.
+      - name: policy_count
+        description: Policies held.
+      - name: is_bundled
+        description: Holds both auto and homeowners.
+
+  - name: dim_agency
+    description: "Grain: one row per agency."
+    columns:
+      - name: agency_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: agency_name
+        description: Synthetic agency name.
+      - name: state_code
+        description: State.
+      - name: appointment_date
+        description: Appointment date.
+      - name: agency_status
+        description: ACTIVE or TERMINATED.
+
+  - name: dim_insurance_product
+    description: "Grain: one row per product (seed)."
+    columns:
+      - name: product_code
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: product_name
+        description: Display name.
+      - name: line_of_business
+        description: Line of business.
+      - name: allowed_term_months
+        description: Pipe-separated allowed term lengths.
+
+  - name: dim_policy
+    description: "Grain: one row per policy."
+    columns:
+      - name: policy_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: customer_id
+        description: Policyholder.
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dim_customer'), field: customer_id}
+      - name: agency_id
+        description: Writing agency.
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dim_agency'), field: agency_id}
+      - name: billing_account_id
+        description: Billing account (one per policy).
+        data_tests: [unique]
+      - name: product_code
+        description: Product.
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dim_insurance_product'), field: product_code}
+      - name: state_code
+        description: State.
+      - name: original_issue_date
+        description: First term effective date.
+      - name: policy_status
+        description: Status of the latest term.
+      - name: term_count
+        description: Number of terms.
+      - name: first_term_effective_date
+        description: Earliest term effective date.
+      - name: last_term_expiration_date
+        description: Latest term expiration date.
+
+  - name: dim_policy_term
+    description: >
+      Grain: one row per policy term, including invalid terms (is_valid_term =
+      false). Coverage segments summarize cancellation and reinstatement gaps.
+    columns:
+      - name: policy_term_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: policy_id
+        description: Policy.
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dim_policy'), field: policy_id}
+      - name: customer_id
+        description: Policyholder.
+      - name: agency_id
+        description: Agency.
+      - name: billing_account_id
+        description: Billing account.
+      - name: product_code
+        description: Product.
+      - name: state_code
+        description: State.
+      - name: term_number
+        description: 1 = new business.
+      - name: business_type
+        description: NEW_BUSINESS or RENEWAL.
+      - name: effective_date
+        description: Inclusive start.
+      - name: expiration_date
+        description: Exclusive end.
+      - name: term_days
+        description: Days in the term.
+      - name: original_term_premium
+        description: Premium at issue/renewal.
+      - name: billing_plan
+        description: PAID_IN_FULL or MONTHLY_INSTALLMENT.
+      - name: term_status
+        description: Source term status.
+      - name: coverage_count
+        description: Coverages rated.
+      - name: covered_days
+        description: Days actually covered (excludes cancellation and gap days).
+      - name: coverage_segment_count
+        description: 1, or 2 after a reinstatement.
+      - name: cancellation_date
+        description: Trusted cancellation effective date, if any.
+      - name: reinstatement_date
+        description: Trusted reinstatement effective date, if any.
+      - name: coverage_gap_days
+        description: Uncovered days between cancellation and reinstatement.
+      - name: is_valid_term
+        description: Term passed DQ005 / DQ006 and has a known policy.
+
+  - name: dim_date
+    description: "Grain: one row per calendar day in the configured spine."
+    columns:
+      - name: date_day
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: month_start
+        description: First day of the month.
+      - name: calendar_year
+        description: Year.
+      - name: calendar_month
+        description: Month number.
+      - name: day_of_month
+        description: Day number.
+      - name: days_in_month
+        description: Days in the month (29 for February in leap years).
+      - name: is_leap_year
+        description: Gregorian leap year flag.
+
+  - name: dim_accounting_period
+    description: >
+      Grain: one row per accounting month. Month M closes at the end of day
+      `period_close_day` of month M+1 (simulated close calendar).
+    columns:
+      - name: accounting_period
+        description: Primary key (first day of the month).
+        data_tests: [unique, not_null]
+      - name: period_end_date
+        description: Last day of the month.
+      - name: close_date
+        description: Simulated close date.
+      - name: days_in_period
+        description: Days in the month.
+      - name: is_period_ended
+        description: Month ended on or before the data as-of date.
+      - name: is_close_date_passed
+        description: Close date on or before the data as-of date.
+      - name: is_reportable
+        description: Month on or before the as-of month.
+
+  # ----------------------------------------------------------------------- facts
+  - name: fct_policy_transactions
+    description: >
+      Grain: one row per policy transaction_id (first delivery), trusted and
+      quarantined. Incremental: each run rebuilds every transaction on terms that
+      received rows within the lookback window. Partitioned by accounting_period
+      and clustered by policy_term_id, transaction_type on BigQuery.
+    columns:
+      - name: transaction_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: policy_term_id
+        description: Term.
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dim_policy_term'), field: policy_term_id}
+              config: {where: "is_trusted"}
+      - name: transaction_type
+        description: Transaction type.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [NEW_BUSINESS, RENEWAL, ENDORSEMENT, CANCELLATION, REINSTATEMENT, REVERSAL]
+              config: {where: "is_trusted"}
+      - name: written_premium_amount
+        description: Signed written premium as booked.
+        data_tests:
+          - not_null:
+              config: {where: "is_trusted"}
+      - name: trusted_written_premium_amount
+        description: written_premium_amount when trusted, else 0.
+      - name: accounting_period
+        description: Period in which the transaction is recognized (as-of perspective).
+        data_tests: [not_null]
+      - name: effective_month
+        description: Month of the effective date (effective-date perspective).
+      - name: processed_at
+        description: Source processing timestamp.
+      - name: accounting_posting_date
+        description: Source posting date.
+      - name: is_posted_to_closed_period
+        description: Late posting moved to the first open period.
+      - name: expected_event_premium_amount
+        description: Recomputed premium for cancellations and reinstatements.
+      - name: quarantine_reason
+        description: Why the transaction is excluded from trusted reporting; null when trusted.
+      - name: is_trusted
+        description: Passed every blocking rule.
+        data_tests: [not_null]
+
+  - name: fct_monthly_earned_premium
+    description: >
+      Grain: one row per policy term per reporting month (sparse). Written, earned
+      and unearned premium for the ACCOUNTING_AS_OF and EFFECTIVE_DATE perspectives.
+    columns:
+      - name: monthly_earned_premium_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: policy_term_id
+        description: Term.
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dim_policy_term'), field: policy_term_id}
+      - name: reporting_month
+        description: Reporting month.
+      - name: written_premium_as_of
+        description: Written premium booked in the accounting period.
+      - name: earned_premium_as_of
+        description: Earned premium recognized in the period, including catch-up for late transactions.
+      - name: unearned_premium_as_of
+        description: Closing unearned premium reserve, as-of perspective.
+      - name: written_premium_effective
+        description: Written premium by effective month.
+      - name: earned_premium_effective
+        description: Earned premium by coverage month.
+      - name: unearned_premium_effective
+        description: Closing unearned premium, effective-date perspective.
+
+  - name: fct_billing_transactions
+    description: "Grain: one row per billing_transaction_id (first delivery)."
+    columns:
+      - name: billing_transaction_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: billing_account_id
+        description: Billing account.
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dim_policy'), field: billing_account_id}
+              config: {where: "is_trusted"}
+      - name: billing_month
+        description: Month of billing_date.
+      - name: billing_amount
+        description: Signed billed amount.
+      - name: quarantine_reason
+        description: Null when trusted.
+      - name: is_trusted
+        description: Passed billing rules.
+
+  - name: fct_payments
+    description: "Grain: one row per payment_id (first delivery)."
+    columns:
+      - name: payment_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: payment_status
+        description: Source status.
+        data_tests:
+          - accepted_values:
+              arguments: {values: [SETTLED]}
+              config: {where: "recognized_cash_amount <> 0"}
+      - name: cash_category
+        description: RECEIPT, PAYMENT_REVERSAL or REFUND.
+      - name: posting_month
+        description: Month the cash posted.
+      - name: recognized_cash_amount
+        description: Signed cash recognized.
+      - name: allocated_cash_amount
+        description: Cash applied to a known billing account.
+      - name: unallocated_cash_amount
+        description: Cash for an unknown account (suspense).
+      - name: reconciliation_status
+        description: Cash classification.
+
+  - name: fct_commissions
+    description: "Grain: one row per commission_transaction_id (first delivery)."
+    columns:
+      - name: commission_transaction_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: commission_rate
+        description: Recorded rate.
+      - name: commission_amount
+        description: Recorded signed commission.
+      - name: recalculated_commission_amount
+        description: round(basis x recorded rate, 2).
+      - name: is_payable
+        description: UNPAID commission (commission payable).
+      - name: commission_payable_amount
+        description: Commission amount when unpaid.
+      - name: is_orphaned
+        description: Related policy transaction does not exist.
+      - name: posting_month
+        description: Month booked.

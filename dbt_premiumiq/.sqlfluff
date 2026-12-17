@@ -1,0 +1,41 @@
+[sqlfluff]
+templater = dbt
+dialect = duckdb
+max_line_length = 120
+# Rules excluded deliberately:
+#   ST06  select-element ordering: columns are ordered by business meaning
+#   AM04  select *: used only on CTEs whose columns are defined in the same model
+#   RF04  keywords as identifiers: source columns such as "state" are fixed by the extract
+#   ST05  subqueries in joins are kept where a CTE would hide a one-line filter
+#   AL03  later branches of UNION ALL take column names from the first branch
+#   AL08  UNION ALL branches of the exception models map one source column to several
+#         positional outputs (for example observed and actual amount)
+#   RF02/RF03  single-source selects use bare column names; joins are always qualified
+#              by convention and reviewed, not enforced
+exclude_rules = ST06, AM04, RF04, ST05, AL03, AL08, RF02, RF03
+large_file_skip_byte_limit = 0
+
+[sqlfluff:templater:dbt]
+project_dir = .
+profiles_dir = .
+target = duckdb
+
+[sqlfluff:indentation]
+tab_space_size = 4
+indented_joins = false
+implicit_indents = allow
+
+[sqlfluff:rules:capitalisation.keywords]
+capitalisation_policy = lower
+
+[sqlfluff:rules:capitalisation.functions]
+extended_capitalisation_policy = lower
+
+[sqlfluff:rules:capitalisation.literals]
+capitalisation_policy = lower
+
+[sqlfluff:rules:capitalisation.identifiers]
+extended_capitalisation_policy = lower
+
+[sqlfluff:rules:aliasing.length]
+min_alias_length = 2

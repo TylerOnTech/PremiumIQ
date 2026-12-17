@@ -1,0 +1,48 @@
+unit_tests:
+
+  - name: ut_unearned_premium_rollforward
+    description: >
+      Opening UPR is the prior month's closing balance. January writes 1,200 and
+      earns 100 (closing 1,100); February earns 100 (closing 1,000). March's
+      closing balance is deliberately inconsistent (950 instead of 900) and the
+      rollforward variance exposes it rather than forcing a balance.
+    model: mart_unearned_premium
+    given:
+      - input: ref('mart_premium_monthly')
+        rows:
+          - {reporting_perspective: ACCOUNTING_AS_OF, reporting_month: 2025-01-01, product_code: HOMEOWNERS, state_code: IN, net_written_premium: 1200.00, new_business_written_premium: 1200.00, renewal_written_premium: 0, endorsement_premium_adjustments: 0, cancellation_return_premium: 0, reinstatement_written_premium: 0, earned_premium: 100.00, unearned_premium_reserve: 1100.00}
+          - {reporting_perspective: ACCOUNTING_AS_OF, reporting_month: 2025-02-01, product_code: HOMEOWNERS, state_code: IN, net_written_premium: 0, new_business_written_premium: 0, renewal_written_premium: 0, endorsement_premium_adjustments: 0, cancellation_return_premium: 0, reinstatement_written_premium: 0, earned_premium: 100.00, unearned_premium_reserve: 1000.00}
+          - {reporting_perspective: ACCOUNTING_AS_OF, reporting_month: 2025-03-01, product_code: HOMEOWNERS, state_code: IN, net_written_premium: 0, new_business_written_premium: 0, renewal_written_premium: 0, endorsement_premium_adjustments: 0, cancellation_return_premium: 0, reinstatement_written_premium: 0, earned_premium: 100.00, unearned_premium_reserve: 950.00}
+    expect:
+      rows:
+        - {reporting_month: 2025-01-01, opening_unearned_premium: 0, net_written_premium: 1200.00, earned_premium: 100.00, closing_unearned_premium: 1100.00, rollforward_variance: 0}
+        - {reporting_month: 2025-02-01, opening_unearned_premium: 1100.00, net_written_premium: 0, earned_premium: 100.00, closing_unearned_premium: 1000.00, rollforward_variance: 0}
+        - {reporting_month: 2025-03-01, opening_unearned_premium: 1000.00, net_written_premium: 0, earned_premium: 100.00, closing_unearned_premium: 950.00, rollforward_variance: -50.00}
+        - {reporting_month: 2025-04-01, opening_unearned_premium: 950.00, net_written_premium: 0, earned_premium: 0, closing_unearned_premium: 0, rollforward_variance: 950.00}
+
+  - name: ut_premium_receivables_fifo_aging_and_credit_balance
+    description: >
+      BA1 is billed 100 due Oct 1, 100 due Nov 1 and 100 due Jan 15 2026 and has
+      paid 150 net. Balance 150; due to date 200 so 50 is past due; FIFO applies
+      cash to October first, so the oldest unpaid due date is Nov 1 (60 days at
+      the 2025-12-31 as-of date). BA2 overpaid and carries a 30.00 credit balance.
+    model: mart_premium_receivables
+    given:
+      - input: ref('fct_billing_transactions')
+        rows:
+          - {billing_account_id: BA1, due_date: 2025-10-01, billing_amount: 100.00, is_trusted: true}
+          - {billing_account_id: BA1, due_date: 2025-11-01, billing_amount: 100.00, is_trusted: true}
+          - {billing_account_id: BA1, due_date: 2026-01-15, billing_amount: 100.00, is_trusted: true}
+          - {billing_account_id: BA2, due_date: 2025-06-01, billing_amount: 100.00, is_trusted: true}
+      - input: ref('int_billing_account_activity')
+        rows:
+          - {billing_account_id: BA1, activity_month: 2025-10-01, billed_amount: 300.00, charges_amount: 300.00, credits_amount: 0, receipts_amount: 150.00, payment_reversals_amount: 0, refunds_amount: 0, net_cash_amount: 150.00}
+          - {billing_account_id: BA2, activity_month: 2025-06-01, billed_amount: 100.00, charges_amount: 100.00, credits_amount: 0, receipts_amount: 130.00, payment_reversals_amount: 0, refunds_amount: 0, net_cash_amount: 130.00}
+      - input: ref('dim_policy')
+        rows:
+          - {billing_account_id: BA1, policy_id: P1, customer_id: C1, agency_id: A1, product_code: HOMEOWNERS, state_code: IN, policy_status: IN_FORCE}
+          - {billing_account_id: BA2, policy_id: P2, customer_id: C2, agency_id: A1, product_code: PERSONAL_AUTO, state_code: IN, policy_status: IN_FORCE}
+    expect:
+      rows:
+        - {billing_account_id: BA1, account_balance_amount: 150.00, outstanding_receivable_amount: 150.00, credit_balance_amount: 0, past_due_amount: 50.00, oldest_unpaid_due_date: 2025-11-01, days_past_due: 60, aging_bucket: "31-60", balance_status: RECEIVABLE}
+        - {billing_account_id: BA2, account_balance_amount: -30.00, outstanding_receivable_amount: 0, credit_balance_amount: -30.00, past_due_amount: 0, oldest_unpaid_due_date: null, days_past_due: null, aging_bucket: CURRENT, balance_status: CREDIT_BALANCE}

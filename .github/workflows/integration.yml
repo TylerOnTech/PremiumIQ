@@ -1,0 +1,76 @@
+name: bigquery-integration
+
+# Manually triggered. Loads the small synthetic profile into BigQuery and runs dbt build.
+# Authentication uses workload identity federation: no service account keys are stored.
+# The raw dataset must already exist (this workflow never creates cloud resources).
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: Dataset to load
+        type: choice
+        options: [defects, clean]
+        default: defects
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PREMIUMIQ_TARGET: bigquery
+  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  BQ_LOCATION: ${{ vars.BQ_LOCATION || 'US' }}
+  BQ_RAW_DATASET: ${{ vars.BQ_RAW_DATASET || 'premiumiq_raw' }}
+  PREMIUMIQ_RAW_SCHEMA: ${{ vars.BQ_RAW_DATASET || 'premiumiq_raw' }}
+  BQ_DBT_DATASET: ${{ vars.BQ_DBT_DATASET || 'premiumiq_ci' }}
+
+jobs:
+  bigquery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check configuration
+        env:
+          WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+        run: |
+          missing=""
+          [ -n "$GCP_PROJECT_ID" ] || missing="$missing GCP_PROJECT_ID"
+          [ -n "$WIF_PROVIDER" ] || missing="$missing GCP_WORKLOAD_IDENTITY_PROVIDER"
+          [ -n "$SERVICE_ACCOUNT" ] || missing="$missing GCP_SERVICE_ACCOUNT"
+          if [ -n "$missing" ]; then
+            echo "::error::Repository variables not set:$missing. See docs/deployment.md."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        run: pip install -e ".[dbt,bigquery,dev]"
+
+      - name: Generate synthetic data (small profile)
+        run: |
+          python scripts/generate_data.py --profile small
+          python scripts/generate_accounting_controls.py
+          python scripts/inject_defects.py
+
+      - name: Load into BigQuery
+        run: python scripts/load_bigquery.py --variant "${{ inputs.variant }}" --force
+
+      - name: dbt build on BigQuery
+        run: |
+          cp dbt_premiumiq/profiles.example.yml dbt_premiumiq/profiles.yml
+          cd dbt_premiumiq
+          DBT_PROFILES_DIR=. dbt build --full-refresh --target bigquery --exclude snap_month_end_close

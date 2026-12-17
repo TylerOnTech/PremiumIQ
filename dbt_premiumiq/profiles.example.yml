@@ -1,0 +1,21 @@
+# Copy to profiles.yml (git-ignored) or point DBT_PROFILES_DIR here.
+# No credentials are stored in this file: DuckDB needs none and BigQuery uses
+# Application Default Credentials (gcloud auth application-default login).
+premiumiq:
+  target: "{{ env_var('PREMIUMIQ_TARGET', 'duckdb') }}"
+  outputs:
+    duckdb:
+      type: duckdb
+      path: "{{ env_var('PREMIUMIQ_DUCKDB_PATH', '../data/premiumiq.duckdb') }}"
+      schema: main
+      threads: 4
+    bigquery:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('GCP_PROJECT_ID', 'set-GCP_PROJECT_ID') }}"
+      dataset: "{{ env_var('BQ_DBT_DATASET', 'premiumiq') }}"
+      location: "{{ env_var('BQ_LOCATION', 'US') }}"
+      threads: 8
+      job_execution_timeout_seconds: 600
+      maximum_bytes_billed: "{{ env_var('BQ_MAXIMUM_BYTES_BILLED', '10000000000') | int }}"
+      priority: interactive

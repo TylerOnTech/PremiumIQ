@@ -1,0 +1,34 @@
+rule_id,rule_name,rule_category,severity,exception_class,blocks_trusted_reporting,source_system,recommended_action
+DQ001,Duplicate policy transaction delivery,UNIQUENESS,CRITICAL,DATA_QUALITY_VIOLATION,true,PAS,Confirm the re-delivered row is a duplicate and suppress it at the source extract.
+DQ002,Duplicate payment delivery,UNIQUENESS,CRITICAL,DATA_QUALITY_VIOLATION,true,PMT,Confirm with the payment processor that only one settlement occurred.
+DQ003,Policy transaction missing or mismatched policy reference,REFERENTIAL_INTEGRITY,CRITICAL,DATA_QUALITY_VIOLATION,true,PAS,Restore the policy reference from the policy administration system.
+DQ004,Policy transaction references unknown policy term,REFERENTIAL_INTEGRITY,CRITICAL,DATA_QUALITY_VIOLATION,true,PAS,Correct the policy term identifier and reprocess the transaction.
+DQ005,Invalid policy term effective date,VALIDITY,CRITICAL,DATA_QUALITY_VIOLATION,true,PAS,Correct the term effective date; all transactions on the term are held until fixed.
+DQ006,Policy term expiration on or before effective date,TEMPORAL_CONSISTENCY,CRITICAL,DATA_QUALITY_VIOLATION,true,PAS,Correct the term dates; all transactions on the term are held until fixed.
+DQ007,Transaction effective date outside policy term,TEMPORAL_CONSISTENCY,CRITICAL,DATA_QUALITY_VIOLATION,true,PAS,Verify the endorsement or cancellation effective date against the term.
+DQ008,Cancellation return premium does not match pro-rata calculation,FINANCIAL_INTEGRITY,CRITICAL,DATA_QUALITY_VIOLATION,true,PAS,Recalculate return premium for the recorded cancellation date and correct the date or amount.
+DQ009,Reversal missing or unknown original transaction reference,REFERENTIAL_INTEGRITY,CRITICAL,DATA_QUALITY_VIOLATION,true,PAS,Link the reversal to the transaction it offsets before it is recognized.
+DQ010,Reversal amount does not offset original transaction,FINANCIAL_INTEGRITY,CRITICAL,DATA_QUALITY_VIOLATION,true,PAS,Reissue the reversal for the exact negative of the original amount.
+DQ011,Duplicate billing transaction delivery,UNIQUENESS,HIGH,DATA_QUALITY_VIOLATION,true,BIL,Suppress the duplicate billing row and confirm the customer was billed once.
+DQ012,Billing transaction missing or unknown billing account,REFERENTIAL_INTEGRITY,HIGH,DATA_QUALITY_VIOLATION,true,BIL,Assign the billing transaction to its billing account.
+DQ013,Payment for unknown billing account,RECONCILIATION,HIGH,ANOMALY_FOR_REVIEW,false,PMT,Research the remittance and apply it to the correct billing account; held as unallocated cash.
+DQ014,Commission rate differs from rate schedule,FINANCIAL_INTEGRITY,HIGH,RECONCILIATION_DISCREPANCY,false,CMS,Correct the commission rate to the schedule in force at term inception.
+DQ015,Commission amount differs from basis times rate,FINANCIAL_INTEGRITY,HIGH,RECONCILIATION_DISCREPANCY,false,CMS,Recalculate the commission amount from basis and rate.
+DQ016,Missing commission for commissionable transaction,COMPLETENESS,HIGH,RECONCILIATION_DISCREPANCY,false,CMS,Create the missing commission (or chargeback) record.
+DQ017,Duplicate commission delivery,UNIQUENESS,HIGH,DATA_QUALITY_VIOLATION,true,CMS,Suppress the duplicate commission row and confirm the agency was paid once.
+DQ018,Orphaned commission transaction,REFERENTIAL_INTEGRITY,HIGH,RECONCILIATION_DISCREPANCY,false,CMS,Identify the policy transaction the commission relates to or reverse the commission.
+DQ019,Invalid payment status,VALIDITY,HIGH,DATA_QUALITY_VIOLATION,true,PMT,Obtain the settlement status from the processor; cash is not recognized until confirmed.
+DQ020,Accounting control total variance not explained by known exceptions,RECONCILIATION,CRITICAL,RECONCILIATION_DISCREPANCY,false,GL,Investigate the control total and the warehouse total for the cell before close.
+DQ021,Invalid written premium amount,VALIDITY,CRITICAL,DATA_QUALITY_VIOLATION,true,PAS,Correct the written premium amount in the policy administration system.
+DQ022,Transaction type inconsistent with sign or term,VALIDITY,CRITICAL,DATA_QUALITY_VIOLATION,true,PAS,Correct the transaction classification.
+DQ023,Transaction posted to a closed accounting period,PROCESSING_TIMELINESS,LOW,LEGITIMATE_BUSINESS_EXCEPTION,false,PAS,No correction needed; the transaction is recognized in the first open period. Review for timeliness.
+DQ024,Reinstatement premium inconsistent with cancellation,FINANCIAL_INTEGRITY,CRITICAL,DATA_QUALITY_VIOLATION,true,PAS,Recalculate the reinstatement premium for the coverage restored.
+DQ025,Payment reversal without a known original payment,REFERENTIAL_INTEGRITY,MEDIUM,ANOMALY_FOR_REVIEW,false,PMT,Match the reversal to the original receipt.
+DQ026,Coverage premiums do not sum to term premium,FINANCIAL_INTEGRITY,MEDIUM,ANOMALY_FOR_REVIEW,false,PAS,Review the coverage premium breakdown for the term.
+DQ027,Commission basis differs from written premium,FINANCIAL_INTEGRITY,HIGH,RECONCILIATION_DISCREPANCY,false,CMS,Rebase the commission on the booked written premium.
+REC002,Written premium not equal to earned plus unearned for policy term,RECONCILIATION,CRITICAL,RECONCILIATION_DISCREPANCY,false,WAREHOUSE,Investigate the premium recognition schedule for the term.
+REC003,Unearned premium rollforward does not balance,RECONCILIATION,CRITICAL,RECONCILIATION_DISCREPANCY,false,WAREHOUSE,Investigate written and earned premium movements for the period.
+REC004,Billed premium does not equal written premium for completed term,RECONCILIATION,HIGH,RECONCILIATION_DISCREPANCY,false,BIL,Compare billing and policy transactions for the term and issue a billing adjustment.
+REC005,Source to warehouse written premium completeness,RECONCILIATION,CRITICAL,RECONCILIATION_DISCREPANCY,false,WAREHOUSE,Investigate dropped or duplicated policy transactions in the pipeline.
+REC006,Control total variance explained by quarantined records,RECONCILIATION,MEDIUM,RECONCILIATION_DISCREPANCY,false,GL,Resolve the quarantined records; the variance clears when they are corrected.
+REC001,Reporting mart written premium differs from transaction fact,RECONCILIATION,CRITICAL,RECONCILIATION_DISCREPANCY,false,WAREHOUSE,Investigate aggregation logic between fct_policy_transactions and mart_premium_monthly.
